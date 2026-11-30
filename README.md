@@ -2,9 +2,11 @@
 
 > **In development.** This is a working plugin, not a finished product: the
 > interface, the data formats and the behaviour may change between releases
-> without notice. The version number marks the tenth step of the roadmap — the
-> point at which every planned layer works — not a promise of stability. Bug
-> reports and patches are welcome; expect to update.
+> without notice. The version number marks a checkpoint, not a promise of
+> stability: 1.0 closed the ten steps of the roadmap, and 1.1 carries what came
+> out of using it — one scale for the camera, a coastline cut on demand at close
+> zoom, the city names with their capitals. Bug reports and patches are welcome;
+> expect to update.
 
 A globe for the Omarchy desktop: the terrain of the world, the cities and states
 that name it, and the radio stations that broadcast from it — each layer loaded
@@ -159,10 +161,20 @@ omarchy bar set io.github.marcoarcosta-maker.globefy language pt
 
 ## Status
 
-Version 1.0. The ten steps of `docs/ROADMAP.md` are delivered: the globe, the
-elevation layer, the radio layer with its player, the place names, the boundaries,
-and the finish — the key list, the two-language catalogue, the version, the tag and
-the `git bundle` backup.
+Version 1.1. The ten steps of `docs/ROADMAP.md` are delivered — the globe, the
+elevation layer, the radio layer with its player, the place names, the boundaries
+and the finish — and 1.1 is the first release made of what using it taught:
+
+- **one scale** for the sphere and for every layer that measures degrees, so the
+  kilometres the footer says are the kilometres the card shows;
+- **a coastline cut on demand** below 600 km (Natural Earth's 10 m land): the
+  base map's 9.8 km texel covered 53 screen pixels at the closest zoom, and a
+  town on the beach stood inside the gradient;
+- **no municipal layer** — it was built from the IBGE mesh, seen on screen and
+  removed by the owner: a large data dependency for a limit the cities imply;
+- **city names with their capitals**, and a quieter atmosphere.
+
+97 tests; `docs/PLACAR.md` holds the measurements behind each of those claims.
 
 ## License
 

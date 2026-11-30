@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.marcoarcosta-maker.globefy",
   "name": "Globefy",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "marcoarcosta-maker",
   "license": "MIT",
   "description": "A layered globe for the Omarchy desktop: live radio and terrain elevation/bathymetry, each layer loaded only while it is shown.",
