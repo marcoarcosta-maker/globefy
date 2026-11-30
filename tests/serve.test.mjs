@@ -10,7 +10,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync, utimesSync, readFileSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync, utimesSync, readFileSync, chmodSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -113,7 +113,12 @@ test("a missing tile is built, and a second request answers from the file", asyn
     assert.equal(first.sea, true, "the grid answer is still there while the build runs");
 
     const cacheDir = join(tmp, "globefy", "dem", "t_31_35.bin");
-    assert.ok(await until(() => existsSync(cacheDir)), "the stub wrote the tile");
+    // Existence is not enough: a stub that has just created the file may not
+    // have written its bytes yet, and the helper would read a short tile and
+    // answer from the grid. This failed once on a CI runner and never here.
+    assert.ok(await until(() => {
+      try { return statSync(cacheDir).size === 60 * 60 * 2; } catch { return false; }
+    }), "the stub wrote the whole tile");
     const second = await s.answer("31.5 35.47 600");
     assert.equal(second.elevationM, 4321, "the tile's own shared value");
     assert.equal(Math.round(second.resolutionKm * 1000) / 1000, 1.853);

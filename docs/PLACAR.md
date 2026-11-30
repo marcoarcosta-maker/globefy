@@ -1028,7 +1028,13 @@ Verified: the cached tiles were wiped and the IBGE files removed from
 `/usr/bin/python3` (no numpy, no Pillow — checked), and on screen at 150 km over
 Macaé the coastline is the same sharp line as before, the municipal mesh is
 gone, and every city name and disc is where it was. Tests: 96 (43 feeder, 12
-assets and tiles, 41 node), green on Python 3.14 and 3.12; CI green on GitHub.
+assets and tiles, 41 node), green on Python 3.14 and 3.12.
+
+**A test-harness race, found by CI and not here.** The elevation-tile test waited
+for the stub's file to *exist* before asking again; on a slower filesystem the
+helper read a file whose bytes were not there yet, answered from the grid and
+the assertion failed (-322 instead of the stub's 4321). It had been latent since
+E7 and never lost locally. The test now waits for the file's full size.
 
 ## Globefy targets
 
