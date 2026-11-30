@@ -80,6 +80,29 @@ class GeoTileTest(unittest.TestCase):
         self.assertTrue((rgb[:, :, 1] == rgb[:, :, 0]).all())
         self.assertTrue((rgb[:, :, 2] == rgb[:, :, 0]).all())
 
+    def test_an_edge_starts_on_its_own_row_and_not_before(self):
+        """The scanline counts an edge on the rows where ymin <= y+0.5 < ymax.
+
+        Counting it one row early gives that row an extra crossing at a wrong x,
+        the pairing inverts and the row reads inside-out — the map came out
+        striped at zoom, the owner's "arranhões", while every point check passed.
+        Here the polygon's top edge falls at row 12.8: row 10 must be sea.
+        """
+        # The tile is one degree from -23 to -22; this rectangle covers
+        # -22.9..-22.1, i.e. rows 12.8 to 115.2 of 128.
+        write_geojson(self.land, "Polygon",
+                      [[[-48.0, -22.9], [-47.0, -22.9], [-47.0, -22.1], [-48.0, -22.1], [-48.0, -22.9]]])
+        reply = self.build("--land", self.land)
+        self.assertTrue(reply["ok"], reply)
+        mask = self.tile(reply)[:, :, 0]
+        self.assertEqual(int(mask[10, :].max()), 0, "above the polygon: sea, all of it")
+        # Row 12 is the one that catches it: the edge has not started (12.5 < 12.8),
+        # so the row is sea. Counting it early gives 127 here — half the tile — and
+        # that, repeated at every vertex of a coastline, is the striping.
+        self.assertEqual(int(mask[12, :].max()), 0, "the row the edge has not reached yet")
+        self.assertEqual(int(mask[14, :].min()), 255, "inside it: land across the tile")
+        self.assertEqual(int(mask[120, :].max()), 0, "below it: sea again")
+
     def test_a_tile_of_open_sea_is_built_and_says_sea(self):
         # Land somewhere else entirely: this tile is water.
         write_geojson(self.land, "Polygon",

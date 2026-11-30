@@ -220,9 +220,16 @@ def fill_even_odd(rings, width, height):
         xs = []
         keep = []
         for ymin, ymax, xm, dx, _y0 in active:
-            if ymax < yc:
-                continue                      # finished
+            # Half-open rule, and it has to be exact: an edge counts on the rows
+            # where ymin <= yc < ymax. Counting it one row early or late leaves
+            # that row with an odd number of crossings, the pairing goes wrong
+            # and the whole row flips between land and sea — which at zoom is a
+            # screen full of scratches. (It was exactly that.)
+            if yc >= ymax:
+                continue                      # finished before this row
             keep.append((ymin, ymax, xm, dx, _y0))
+            if yc < ymin:
+                continue                      # not started yet
             xs.append(xm + (yc - ymin) * dx)
         active = keep
         if len(xs) < 2:

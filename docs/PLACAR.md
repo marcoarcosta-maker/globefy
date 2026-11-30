@@ -1021,7 +1021,8 @@ must run under the interpreter the app will find.
 The builder is now standard library only — an active-edge scanline into a
 `bytearray`, a 2×2 average for the antialiasing, and a grayscale PNG written
 with `zlib` in thirty lines. Measured on the bare system interpreter: **0.46 s**
-for an 8° tile, 17 KB.
+for an 8° tile, 17 KB. (The tile it produced that evening was striped in rows;
+the next entry is that defect and its fix.)
 
 Verified: the cached tiles were wiped and the IBGE files removed from
 `~/.cache/globefy/ibge/`; the tile is then cut by the running shell, with
@@ -1035,6 +1036,40 @@ for the stub's file to *exist* before asking again; on a slower filesystem the
 helper read a file whose bytes were not there yet, answered from the grid and
 the assertion failed (-322 instead of the stub's 4321). It had been latent since
 E7 and never lost locally. The test now waits for the file's full size.
+
+## The map came out scratched (2026-11-30)
+
+Reported minutes after the municipal line came out: zooming in, thin horizontal
+scratches across the whole map. They were neither the data nor the shader — the
+tile builder I had rewritten in the standard library that same evening filled
+whole rows inside-out.
+
+The cause was a half step in the scanline. An edge counts on the rows where
+`ymin ≤ y + 0.5 < ymax`; the code counted it from the row **above** `ymin` and
+dropped it a row late, so the row where an edge began received an extra crossing
+at a wrong x, the even-odd pairing inverted and that row flipped between land and
+sea. A coastline has a vertex every few pixels, so most rows carried such an
+edge: the whole tile came out striped.
+
+| Same tile, against a render by PIL | Land | Texels off by > 64 |
+|---|---|---|
+| before the fix | 76.87 % | 430 708 |
+| after the fix | 86.83 % | 1 157 (the coast's own antialiasing) |
+| reference | 86.85 % | — |
+
+**Why it got past me.** I checked *points* — Macaé's texel, the sea 0.9 km to the
+east — and they were right, because the bug lives in rows, not in places. The
+150-km screenshot I looked at that evening was taken **before** the rewrite: the
+tile in it was Pillow's. A raster needs a whole-image comparison against an
+independent renderer, not a handful of probes.
+
+Pinned now: `tests/test_geotile.py` builds a polygon whose top edge falls at row
+12.8 and asserts that row 12 is sea. With the defect put back, it fails on that
+exact row (127 ≠ 0); with the fix, it passes.
+
+Verified on screen with tiles cut fresh by the running shell: 150 km over Macaé
+and 300 km over Recife — no scratches, the coast continuous, the labels in
+place. On clean rows the land-to-sea transition measures **one pixel**.
 
 ## Globefy targets
 

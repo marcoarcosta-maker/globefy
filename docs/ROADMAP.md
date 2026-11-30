@@ -70,7 +70,7 @@ and nothing else.
 
 ## Standing verifications
 
-`sh scripts/check.sh` before every commit (96 tests: 43 feeder, 12 assets and
+`sh scripts/check.sh` before every commit (97 tests: 43 feeder, 13 assets and
 tiles, 41 node — geodesy, the camera's scale, the pointer ray, the name
 placement, the fine geography tile, the helper, the city search and the CLI),
 `omarchy plugin validate .`, and a measured entry in `docs/PLACAR.md`
