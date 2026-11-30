@@ -46,13 +46,17 @@ only while it is shown.
 
 ## Install
 
-**Not published yet.** The repository is local at the moment; there is no public
-URL to add. To run it from a clone:
+```bash
+omarchy plugin add https://github.com/marcoarcosta-maker/globefy.git --enable
+```
+
+Or from a clone, which is how this machine runs it — the validator refuses
+symlinks, so the plugin folder holds a copy:
 
 ```bash
-git clone <path-to-this-repository> ~/Projects/globefy
+git clone https://github.com/marcoarcosta-maker/globefy.git ~/Projects/globefy
 cd ~/Projects/globefy
-scripts/deploy.sh            # copies the tree into the plugin folder
+scripts/deploy.sh            # rsync the tree into the plugin folder
 omarchy plugin enable io.github.marcoarcosta-maker.globefy
 omarchy bar set io.github.marcoarcosta-maker.globefy home -22.37,-41.78   # optional
 omarchy bar set io.github.marcoarcosta-maker.globefy radiusKm 100        # optional

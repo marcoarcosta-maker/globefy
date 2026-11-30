@@ -772,6 +772,34 @@ at **1.0.0**, the `v1.0.0` tag and the `git bundle` at
 `~/Projects/globefy-v1.0.0.bundle` — the repository in one file the owner can copy
 wherever he keeps backups.
 
+## Published, with the details stripped (2026-11-29)
+
+The repository is public at <https://github.com/marcoarcosta-maker/globefy>, marked
+in the README as **in development** — interface, data formats and behaviour may
+change between releases.
+
+Before it went up, the working tree was scrubbed of what identifies a person or a
+machine:
+
+| Removed | Where it had been |
+|---|---|
+| the owner's city, 23 times | examples in `README`, `PLACAR`, the S2/S3 contracts, comments in `Panel.qml`, `bin/globefy-serve`, `tools/build-gazetteer.py` and the test fixture (now São Paulo) |
+| the coordinates used as a control point | the two measurement tables — the values stay, marked "a low coastal point", with the reason for the omission in a footnote |
+| `/home/marco/...` | `tests/offscreen/xhrprobe.qml`, now a portable path |
+| screen model and GPU memory | one `PLACAR` line about DPR, one about the place index |
+| "entering a contest" | the ROADMAP's "after v1" note |
+| the full name | `LICENSE` and `manifest.json`, now the GitHub handle — weaker for a copyright notice, and the owner's call to revert if he prefers |
+
+**The published history is one commit.** The local repository keeps all 48 commits,
+and several of them say where the owner lives; pushing that history would have
+published the very thing being removed. The two are therefore different: the public
+repository has no history before today, the private one has the whole record. A
+`v1.0.0` tag exists in both, pointing at different commits.
+
+Verified on the clone taken **from GitHub**: no match for the city, the absolute
+path, the screen model, the contest or the full name; 34 node tests and 52 Python
+tests pass there.
+
 ## Globefy targets
 
 | Metric | Target |
