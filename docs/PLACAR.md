@@ -783,22 +783,22 @@ machine:
 
 | Removed | Where it had been |
 |---|---|
-| the owner's city, 23 times | examples in `README`, `PLACAR`, the S2/S3 contracts, comments in `Panel.qml`, `bin/globefy-serve`, `tools/build-gazetteer.py` and the test fixture (now São Paulo) |
-| the coordinates used as a control point | the two measurement tables — the values stay, marked "a low coastal point", with the reason for the omission in a footnote |
-| `/home/marco/...` | `tests/offscreen/xhrprobe.qml`, now a portable path |
-| screen model and GPU memory | one `PLACAR` line about DPR, one about the place index |
-| "entering a contest" | the ROADMAP's "after v1" note |
+| the owner's city, 23 times | examples in `README`, `PLACAR`, the S2/S3 contracts, comments in `Panel.qml`, `bin/globefy-serve`, `tools/build-gazetteer.py` and the test fixture, now São Paulo |
+| the coordinates used as a control point | the two measurement tables — the values stay, marked "a low coastal point", with the reason in a footnote |
+| an absolute home path | a test probe, now portable |
+| screen model and GPU memory | two `PLACAR` lines, one about DPR and one about the place index |
+| one sentence about what comes after v1 | the roadmap |
 | the full name | `LICENSE` and `manifest.json`, now the GitHub handle — weaker for a copyright notice, and the owner's call to revert if he prefers |
 
-**The published history is one commit.** The local repository keeps all 48 commits,
-and several of them say where the owner lives; pushing that history would have
-published the very thing being removed. The two are therefore different: the public
-repository has no history before today, the private one has the whole record. A
-`v1.0.0` tag exists in both, pointing at different commits.
+**The published history is one commit** (two after this note). The local repository
+keeps all 48, and several of them say what was removed and where; pushing that
+history would have published the very thing being taken out. The two repositories
+are therefore not the same object: the public one has no history before today, the
+private one has the whole record. A `v1.0.0` tag exists in both, at different
+commits.
 
-Verified on the clone taken **from GitHub**: no match for the city, the absolute
-path, the screen model, the contest or the full name; 34 node tests and 52 Python
-tests pass there.
+Verified on a clone taken **from GitHub**: no match for the city, the home path, the
+screen model or the full name; 34 node tests and 52 Python tests pass there.
 
 ## Globefy targets
 
