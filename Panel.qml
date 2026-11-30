@@ -39,6 +39,11 @@ Panel {
     Rectangle {
       anchors.fill: parent
       color: Color.background
+      // Nothing of the card may paint outside it. The panel's layer-shell window
+      // covers the screen and only the card is drawn, so an unclipped child —
+      // a place name, at a zoom where the projected disc outgrows the card —
+      // appears over the desktop instead of vanishing.
+      clip: true
 
       GlobeView {
         id: view
@@ -739,6 +744,10 @@ Panel {
       var h = Math.max(size + 3, 2 * dotR)
       var x = it.kind === "city" ? p.x - dotR : p.x - w / 2
       var y = p.y - h / 2
+      // Only a name that fits the card whole. Zoomed in, the sphere's projected
+      // disc is many times the card, so points on the front side near the limb
+      // project outside it: they are dropped here, never drawn and then clipped.
+      if (!Geo.boxFits(view.width, view.height, x, y, w, h)) continue
       var clash = false
       for (var b = 0; b < boxes.length; b++) {
         var o = boxes[b]

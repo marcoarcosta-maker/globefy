@@ -63,8 +63,9 @@ steps: they need a public repository.
 
 ## Standing verifications
 
-`sh scripts/check.sh` before every commit (87 tests: 43 feeder, 10 assets, 34
-node — geodesy, the pointer ray, the helper, the city search and the CLI), `omarchy plugin validate .`, and a measured entry in `docs/PLACAR.md`
+`sh scripts/check.sh` before every commit (89 tests: 43 feeder, 10 assets, 36
+node — geodesy, the pointer ray, the name placement, the helper, the city search
+and the CLI), `omarchy plugin validate .`, and a measured entry in `docs/PLACAR.md`
 for anything that claims a budget.
 
 Two operational notes that cost time in corte 3, so they are written down here:

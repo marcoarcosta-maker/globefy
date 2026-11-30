@@ -140,6 +140,15 @@ function project(lat, lon, itemW, itemH, centerLat, centerLon, radiusPx) {
   return { x: itemW / 2 + px * r, y: itemH / 2 - py * r, visible: true, px: px, py: py };
 }
 
+// Screen-space predicate: does the whole box sit inside the item? A label that
+// would be cut by the card's edge is dropped rather than clipped — half a name
+// at the border reads as a defect, and an item painted outside the card lands on
+// the desktop, because the panel's window is the screen and only the card is
+// visible.
+function boxFits(itemW, itemH, x, y, w, h) {
+  return x >= 0 && y >= 0 && x + w <= itemW && y + h <= itemH;
+}
+
 // The grid object is { data: Int16Array, w: 1440, h: 720 } — cell-centred
 // samples of 0.25 degrees, north row first, negative below sea level.
 function gridCell(grid, lat, lon) {

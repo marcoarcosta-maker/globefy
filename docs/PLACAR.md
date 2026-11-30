@@ -820,6 +820,41 @@ latitude meets the same argparse refusal.
 Re-run under the runner's own Python (3.12.16, numpy and Pillow installed): 10
 asset tests, 43 feeder tests and 34 node tests, all passing, none skipped.
 
+## A place name left the card (2026-11-30)
+
+Reported by the owner after zooming in: names appeared outside the panel, over
+the desktop. Two facts, both geometric:
+
+- The card is clipped by `KeyboardPanel` only while it morphs
+  (`clip: root.morph < 1`); settled, nothing clips, and the layer-shell window
+  covers the screen.
+- `Geo.project()` calls a point visible for the whole near hemisphere, and
+  `radiusPx = 0.47 · min(w,h) · 20015 / visibleKm` grows without limit: at 400 km
+  over an 860-px card it is 20,225 px. The helper sends candidates within
+  `0.62 × km` — 248 km — which project 787 px from the centre, 357 px beyond the
+  card's half-width of 430 px. Only about 135 km of ground fit the half card at
+  that zoom, so most candidates must be dropped, not drawn.
+
+Fix, in two layers: the card clips (`clip: true`), and `placeLabels()` keeps a
+name only when its box fits whole inside it (`Geo.boxFits`, new) — dropped, not
+clipped, the same rule the labels already followed for overlap. Two node tests
+pin the predicate and the zoomed case.
+
+Verified on the running shell, 400 km over São Paulo, with the same instrumented
+camera for both shots: before, `JAHÚ`, `rio claro`, `batatais` and
+`itapetininga` were painted over the terminal beside the card; after, no name
+outside the card, and the names inside are the ones whose box fits. The
+whole-Earth view was re-checked in the same session: countries named inside the
+card as before; a name that no longer fits is dropped rather than cut.
+
+**Found on the way, not fixed.** The footer's kilometres are the camera's
+nominal scale (`degPerPixel = visibleKm / min(w,h)`, linear) while the sphere is
+orthographic (`radiusPx`). The two agree at the whole-Earth view and diverge as
+the disc outgrows the card: at 400 km the linear reading is 0.465 km/px and the
+sphere's centre is 0.315 km/px, a factor of 1.47. Everything that fades by
+`degPerPixel` therefore fades at a slightly different zoom than the geometry
+suggests. One scale should govern both; that is a change of its own.
+
 ## Globefy targets
 
 | Metric | Target |

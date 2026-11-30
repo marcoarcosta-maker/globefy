@@ -107,6 +107,35 @@ test("the pointer ray marks the limb, where a reading is least trustworthy", () 
   assert.equal(middle.limb, false);
 });
 
+// ---- a name must fit the card -------------------------------------------
+
+test("a box is kept only when it lies wholly inside the card", () => {
+  assert.equal(G.boxFits(860, 860, 10, 10, 100, 16), true);
+  assert.equal(G.boxFits(860, 860, -1, 10, 100, 16), false, "past the left edge");
+  assert.equal(G.boxFits(860, 860, 800, 10, 100, 16), false, "past the right edge");
+  assert.equal(G.boxFits(860, 860, 10, 850, 100, 16), false, "past the bottom");
+  assert.equal(G.boxFits(860, 860, 760, 10, 100, 16), true, "flush with the edge");
+});
+
+test("zoomed in, the sphere outgrows the card and a name stops fitting", () => {
+  // The panel's own radius: half the card at the whole-Earth view, growing as
+  // visibleKm shrinks (Globe.qml: radiusPx = half * 20015 / visibleKm).
+  const W = 860, H = 860, half = W / 2;
+  const radius = (km) => half * (20015 / km);
+
+  // World view: 60 degrees from the centre is comfortably inside the card.
+  const wide = G.project(60, 0, W, H, 0, 0, radius(20015));
+  assert.equal(wide.visible, true);
+  assert.equal(G.boxFits(W, H, wide.x - 50, wide.y - 8, 100, 16), true);
+
+  // 400 km across the card: 10 degrees of longitude from the centre is still on
+  // the near side — project() says visible — but lands thousands of pixels away.
+  const tight = G.project(0, 10, W, H, 0, 0, radius(400));
+  assert.equal(tight.visible, true, "the near side, not the far one");
+  assert.ok(tight.x > W, `x=${tight.x} must be off the card`);
+  assert.equal(G.boxFits(W, H, tight.x - 50, tight.y - 8, 100, 16), false);
+});
+
 // ---- the elevation grid --------------------------------------------------
 
 test("projecting a point and casting it back lands on the same pixel", () => {
