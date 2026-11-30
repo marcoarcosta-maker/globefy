@@ -1,0 +1,109 @@
+{
+  "source": "ETOPO1_Ice_g_geotiff.tif",
+  "cells": [
+    21601,
+    10801
+  ],
+  "range_m": [
+    -10898,
+    8271
+  ],
+  "texture": {
+    "file": "terrain.png",
+    "size": [
+      3072,
+      1536
+    ],
+    "bytes": 3299553,
+    "sha256": "e2eadf4df86664e47b0d666f787a8f65d932e1d8822c27bbead569d0c52aa874",
+    "channels": {
+      "R": "hillshade, 128 = flat, sea = 128",
+      "G": "depth_m = 8000*t^2",
+      "B": "elev_m = 6000*t^2"
+    }
+  },
+  "grid": {
+    "file": "dem025.bin",
+    "size": [
+      1440,
+      720
+    ],
+    "dtype": "int16 LE",
+    "bytes": 2073600,
+    "sha256": "9203467db988bcde8f7029df94dad029e369d27dfe58acce9721ce321a7674c3",
+    "cell": "1 arc-minute sample at the cell centre (not an average: a 0.25 deg mean is not a point elevation)"
+  },
+  "vertical_reference": "mean sea level (~geoid), not the WGS84 ellipsoid",
+  "grid_error_vs_source": {
+    "all": {
+      "median_abs_m": 29.8,
+      "p95_abs_m": 361.7,
+      "max_abs_m": 3324.2,
+      "points": 20000
+    },
+    "land": {
+      "median_abs_m": 11.0,
+      "p95_abs_m": 266.5,
+      "max_abs_m": 1849.8,
+      "points": 6812
+    },
+    "sea": {
+      "median_abs_m": 46.3,
+      "p95_abs_m": 407.5,
+      "max_abs_m": 3324.2,
+      "points": 13188
+    }
+  },
+  "control_points": [
+    {
+      "name": "Everest",
+      "lat": 27.9881,
+      "lon": 86.925,
+      "source_1min_m": 7910.6,
+      "expected": "~8500 m at 1 arc-minute",
+      "grid_025deg_m": 5355
+    },
+    {
+      "name": "Dead Sea",
+      "lat": 31.5,
+      "lon": 35.47,
+      "source_1min_m": -415.0,
+      "expected": "~-430 m",
+      "grid_025deg_m": -322
+    },
+    {
+      "name": "Challenger Deep",
+      "lat": 11.3733,
+      "lon": 142.5917,
+      "source_1min_m": -10409.0,
+      "expected": "~-10900 m",
+      "grid_025deg_m": -10047
+    },
+    {
+      "name": "Lake Titicaca",
+      "lat": -15.8,
+      "lon": -69.4,
+      "source_1min_m": 3815.0,
+      "expected": "~3810 m",
+      "grid_025deg_m": 3815
+    },
+    {
+      "name": "Atlantic abyssal",
+      "lat": -30.0,
+      "lon": -20.0,
+      "source_1min_m": -4656.0,
+      "expected": "~-5000 m",
+      "grid_025deg_m": -4593
+    },
+    {
+      "name": "Amazon mouth",
+      "lat": -0.5,
+      "lon": -50.0,
+      "source_1min_m": 21.0,
+      "expected": "0 to -100 m",
+      "grid_025deg_m": 17
+    }
+  ],
+  "built_at_utc": "2026-11-29T19:43:16Z",
+  "build_seconds": 11.9
+}

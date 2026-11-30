@@ -1,0 +1,10 @@
+out/
+build/
+__pycache__/
+*.py[cod]
+.venv/
+*.ppm.tmp
+assets/dem/*.bin.tmp
+
+# offscreen renders and bench logs
+tests/offscreen/out/

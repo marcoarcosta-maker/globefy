@@ -1,0 +1,582 @@
+#!/usr/bin/env node
+// globefy-serve: the pointer reading, one line in, one line out.
+//
+//   printf '27.99 86.93 600\n' | ./bin/globefy-serve
+//   → {"ok":true,"lat":27.99,"elevationM":7837,"resolutionKm":1.853,...}
+//
+// Why a long-lived helper instead of the panel reading the grid itself: QML
+// cannot read a 2 MB binary off the local filesystem (XHR on file:// comes back
+// empty inside the shell, and FileView gives text), and the alternatives are a
+// megabyte of base64 on the GUI thread or a process spawn per hover. This keeps
+// Geo.js as the single implementation, keeps the GUI thread free, and makes the
+// reading testable from a pipe.
+//
+// Protocol: one request per line, `lat lon km`; one JSON line per request.
+// `km` is what the card is showing across its width, and it decides whether the
+// 0.25 deg grid is good enough or the 1 arc-minute tile should answer (S3).
+//
+// Reads the local data, and may BUILD a missing tile from the local ETOPO1
+// source. It never fetches from the network and never records anything.
+
+import { readFileSync, existsSync, statSync, utimesSync, readdirSync, unlinkSync, mkdirSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import vm from "node:vm";
+import readline from "node:readline";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "..");
+
+// ---- Geo.js, loaded exactly as the tests and the CLI load it --------------
+
+function loadGeo() {
+  const source = readFileSync(join(root, "Geo.js"), "utf8").replace(/^\.pragma library\s*/, "");
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(source, ctx);
+  return ctx;
+}
+const Geo = loadGeo();
+
+function loadMeta() {
+  try { return JSON.parse(readFileSync(join(root, "assets", "terrain.build.json"), "utf8")); }
+  catch { return {}; }
+}
+const meta = loadMeta();
+
+// The grid is read once, into an Int16Array view of the file's bytes.
+const GRID_W = 1440, GRID_H = 720;
+let grid = null;
+function loadGrid() {
+  if (grid) return grid;
+  const path = join(root, "assets", "dem025.bin");
+  if (!existsSync(path)) return null;
+  const buf = readFileSync(path);
+  if (buf.length !== GRID_W * GRID_H * 2) return null;
+  const data = new Int16Array(buf.buffer, buf.byteOffset, GRID_W * GRID_H);
+  grid = { data, w: GRID_W, h: GRID_H };
+  return grid;
+}
+
+// ---- tiles (S3) ----------------------------------------------------------
+
+const TILE_PX = 60;
+const TILE_BYTES = TILE_PX * TILE_PX * 2;
+const TILE_LIMIT = 400;              // 400 x 7 200 B = 2.8 MB
+const TILE_BUDGET_KM = 1500;         // above this the grid answers, below the tile
+const cacheDir = join(process.env.XDG_CACHE_HOME || join(process.env.HOME || ".", ".cache"), "globefy", "dem");
+
+// One state per degree, for the life of the helper:
+//   absent      → nothing known yet; the file may or may not exist
+//   "building"  → a build is in flight
+//   "failed: …" → it failed, and must not be retried on every mouse move
+const tileState = new Map();
+
+// Where the service writes the feeder's output (radio.ppm, radio-density.*).
+const runtimeDir = process.env.GLOBEFY_RUNTIME_DIR
+  || join(process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`, "globefy");
+
+const TILE_CMD = process.env.GLOBEFY_TILE_CMD || join(root, "bin", "globefy");
+const BUILD_LIMIT_PER_MINUTE = 30;
+const BUILD_TIMEOUT_MS = 30000;
+let buildsThisMinute = 0, buildMinuteStart = Date.now();
+
+const degreeKey = (lat, lon) => `${Math.floor(lat)}_${Math.floor(lon)}`;
+const tilePath = (lat, lon) => join(cacheDir, `t_${Math.floor(lat)}_${Math.floor(lon)}.bin`);
+
+function readTile(lat, lon) {
+  const path = tilePath(lat, lon);
+  const buf = readFileSync(path);
+  if (buf.length !== TILE_BYTES) throw new Error(`tile has ${buf.length} bytes, expected ${TILE_BYTES}`);
+  try { utimesSync(path, new Date(), new Date()); } catch { /* a read-only cache is acceptable */ }
+  return { data: new Int16Array(buf.buffer, buf.byteOffset, TILE_PX * TILE_PX), lat0: Math.floor(lat), lon0: Math.floor(lon) };
+}
+
+// LRU by mtime, and only when the directory is over the cap. Bounded and cheap,
+// because it runs once per answered request.
+function evictTiles() {
+  try {
+    const files = readdirSync(cacheDir).filter((f) => f.startsWith("t_") && f.endsWith(".bin"));
+    if (files.length <= TILE_LIMIT) return 0;
+    const aged = files.map((f) => ({ f, t: statSync(join(cacheDir, f)).mtimeMs })).sort((a, b) => a.t - b.t);
+    const doomed = aged.slice(0, files.length - TILE_LIMIT);
+    for (const entry of doomed) unlinkSync(join(cacheDir, entry.f));
+    return doomed.length;
+  } catch { return 0; }
+}
+
+// A build runs OUTSIDE the request path: the request that discovers the hole
+// answers from the grid and says "em construção"; the next one reads the file.
+// One build per degree, at most 30 per minute, 30 s timeout, reason remembered.
+function startBuild(lat, lon, key) {
+  const now = Date.now();
+  if (now - buildMinuteStart > 60000) { buildsThisMinute = 0; buildMinuteStart = now; }
+  if (buildsThisMinute >= BUILD_LIMIT_PER_MINUTE) {
+    tileState.set(key, "failed: too many tiles requested this minute");
+    return;
+  }
+  buildsThisMinute++;
+  tileState.set(key, "building");
+  try { mkdirSync(cacheDir, { recursive: true, mode: 0o700 }); } catch { /* exists */ }
+
+  const child = spawn(TILE_CMD, ["tile", lat.toFixed(4), lon.toFixed(4)], { stdio: ["ignore", "ignore", "pipe"] });
+  let err = "";
+  child.stderr.on("data", (d) => { err += String(d); });
+  const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, BUILD_TIMEOUT_MS);
+  child.on("error", (e) => {
+    clearTimeout(timer);
+    tileState.set(key, "failed: could not run the builder: " + (e.message || e));
+  });
+  child.on("exit", (code) => {
+    clearTimeout(timer);
+    if (code === 0) { tileState.delete(key); return; }   // next request reads it
+    const why = (err.trim().split("\n").filter(Boolean).pop() || `exit ${code}`)
+      .replace(/^globefy: /, "").replace(/^dem-tile: /, "");
+    // Short enough to sit in the HUD in one line; the full path is not useful there.
+    const short = /source not found/i.test(why)
+      ? "tile unavailable: no local ETOPO1 (run tools/build-terrain.sh)"
+      : "tile unavailable: " + why;
+    tileState.set(key, "failed: " + short);
+  });
+}
+
+// ---- stations (E8 corte 2) ----------------------------------------------
+// radio.ppm packs station k at (x = k & 255, y = 5·(k >> 8) + row): rows 0..3
+// are latitude, longitude, bitrate|flags and rank, each a 24-bit big-endian
+// value in one RGB texel. Reading it here keeps the per-hover filtering off the
+// GUI thread and makes the list testable from a pipe.
+const STATION_TEX_W = 256, STATION_TEX_ROWS = 200, STATION_FIELDS = 5;
+let stationTex = null;
+function loadStations() {
+  if (stationTex !== null) return stationTex;
+  const path = join(runtimeDir, "radio.ppm");
+  if (!existsSync(path)) return (stationTex = false);
+  const buf = readFileSync(path);
+  const header = `P6\n${STATION_TEX_W} ${STATION_TEX_ROWS}\n255\n`;
+  if (!buf.subarray(0, header.length).equals(Buffer.from(header))) return (stationTex = false);
+  stationTex = buf.subarray(header.length);
+  return stationTex;
+}
+
+function value24(tex, x, y) {
+  const i = (y * STATION_TEX_W + x) * 3;
+  return (tex[i] << 16) | (tex[i + 1] << 8) | tex[i + 2];
+}
+
+function stationList(centerLat, centerLon, km, limit) {
+  const tex = loadStations();
+  if (!tex) return { ok: false, error: "radio.ppm not found (the feeder has not run)" };
+  const capKm = km * 0.55;                     // the item's half-width, with margin
+  const out = [];
+  let total = 0;
+  const blocks = Math.floor(STATION_TEX_ROWS / STATION_FIELDS);
+  for (let b = 0; b < blocks; b++) {
+    for (let c = 0; c < STATION_TEX_W; c++) {
+      const row = STATION_FIELDS * b;
+      const latV = value24(tex, c, row);
+      if (latV === 0 && value24(tex, c, row + 1) === 0) continue;   // empty slot
+      const lat = latV / 16777215 * 180 - 90;
+      const lon = value24(tex, c, row + 1) / 16777215 * 360 - 180;
+      const d = Geo.greatCircleKm(centerLat, centerLon, lat, lon);
+      if (d > capKm) continue;
+      total++;
+      const rateFlags = value24(tex, c, row + 2);
+      out.push({
+        idx: b * STATION_TEX_W + c,
+        lat, lon,
+        kbps: (rateFlags >> 8) & 0xFFFF,
+        flags: rateFlags & 0xFF,
+        est: (rateFlags & 1) === 0,
+        rank: value24(tex, c, row + 3) / 16777215 * 65535,
+        km: Math.round(d)
+      });
+    }
+  }
+  out.sort((a, b) => a.rank - b.rank);
+  const cut = Number.isFinite(limit) && limit > 0 ? Math.min(limit, 300) : 300;
+  return { ok: true, center: { lat: centerLat, lon: centerLon }, capKm: Math.round(capKm),
+           total, returned: Math.min(cut, out.length), truncated: total > cut,
+           stations: out.slice(0, cut) };
+}
+
+// ---- search and detail (E8 corte 3) -------------------------------------
+// meta.json is 1.5 MB and holds the strings; it is loaded once, on the first
+// search, not at startup — a panel that is never searched must not pay for it.
+let metaIndex = null;
+function loadMetaIndex() {
+  if (metaIndex !== null) return metaIndex;
+  const path = join(runtimeDir, "meta.json");
+  if (!existsSync(path)) return (metaIndex = false);
+  try { metaIndex = JSON.parse(readFileSync(path, "utf8")); }
+  catch { metaIndex = false; }
+  return metaIndex;
+}
+
+// Accent folding, so "sao paulo" finds "São Paulo" and "espanol" finds
+// "Español": a person searching does not type diacritics on purpose.
+const fold = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+// ---- the gazetteer (E8: search a city, not a station) --------------------
+// 32k places from GeoNames cities15000, folded to ASCII and sorted by name, so a
+// prefix is a binary search and "são paulo" is found by "sao paulo".
+let gazetteer = null;
+function loadGazetteer() {
+  if (gazetteer !== null) return gazetteer;
+  const path = join(root, "assets", "gazetteer.bin");
+  if (!existsSync(path)) return (gazetteer = false);
+  const b = readFileSync(path);
+  if (b.subarray(0, 4).toString() !== "GFZ3") return (gazetteer = false);
+  const n = b.readUInt32LE(4);
+  const out = [];
+  let pos = 8;
+  for (let i = 0; i < n; i++) {
+    const flen = b[pos]; pos += 1;
+    const name = b.subarray(pos, pos + flen).toString("ascii"); pos += flen;
+    const dlen = b[pos]; pos += 1;
+    const display = b.subarray(pos, pos + dlen).toString("utf8"); pos += dlen;
+    const lat = b.readInt32LE(pos) / 1e6; pos += 4;
+    const lon = b.readInt32LE(pos) / 1e6; pos += 4;
+    const pop = b.readUInt32LE(pos); pos += 4;
+    const cc = b.subarray(pos, pos + 2).toString("ascii"); pos += 2;
+    const alen = b[pos]; pos += 1;
+    const a1 = b.subarray(pos, pos + alen).toString("ascii"); pos += alen;
+    out.push({ name, display, lat, lon, pop, cc, a1 });
+  }
+  return (gazetteer = out);
+}
+
+// Exact name first; otherwise the most populous place whose name starts with the
+// needle. "springfield" must not answer with forty cities, and the biggest one is
+// the honest guess.
+function lookupPlace(needle) {
+  const g = loadGazetteer();
+  if (!g || needle.length < 3) return null;
+  let lo = 0, hi = g.length - 1, first = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (g[mid].name < needle) lo = mid + 1;
+    else { if (g[mid].name === needle) first = mid; hi = mid - 1; }
+  }
+  if (first < 0) first = lo;                     // insertion point = first prefix candidate
+  if (first >= g.length) return null;
+  let best = null;
+  for (let i = first; i < g.length && g[i].name.startsWith(needle); i++) {
+    if (!best || g[i].pop > best.pop) best = g[i];
+  }
+  if (!best) return null;
+  // A three letter needle matches half the atlas; require a word, not a noise.
+  if (needle.length < 4 && best.name !== needle) return null;
+  return best;
+}
+
+// ---- place names on the globe --------------------------------------------
+// Three ranks, each appearing at its own scale: countries all the way in, states
+// only once a region fills the view, cities by rank so the biggest arrive first.
+let regions = null;
+function loadRegions() {
+  if (regions !== null) return regions;
+  const path = join(root, "assets", "regions.json");
+  if (!existsSync(path)) return (regions = false);
+  try { regions = JSON.parse(readFileSync(path, "utf8")); }
+  catch { regions = false; }
+  return regions;
+}
+
+// How much a region weighs when labels compete for the screen: total population of
+// its own cities. A country's area is not in the data, and this is a better proxy
+// than counting cities — one megacity is not thirty villages.
+let regionPop = null;
+function regionPopulation() {
+  if (regionPop !== null) return regionPop;
+  const g = loadGazetteer();
+  const out = { country: {}, admin1: {} };
+  if (!g) return (regionPop = out);
+  for (let i = 0; i < g.length; i++) {
+    const p = g[i];
+    if (p.cc) out.country[p.cc] = (out.country[p.cc] || 0) + p.pop;
+    if (p.cc && p.a1) {
+      const k = p.cc + "." + p.a1;
+      out.admin1[k] = (out.admin1[k] || 0) + p.pop;
+    }
+  }
+  return (regionPop = out);
+}
+
+function labelList(cLat, cLon, km, limit) {
+  const r = loadRegions();
+  if (!r) return { ok: false, error: "regions.json missing (run tools/build-gazetteer.py)" };
+  // The disc shows a cap about as wide as the view; a little margin keeps names
+  // from popping in only after the place is already inside the rim.
+  const reach = km * 0.62;
+  // The progression the owner asked for: country, then states, then cities.
+  // Before this, states only entered below 3 000 km while cities entered below
+  // 9 000 — so the screen named capitals where it should have named states.
+  const want = {
+    country: true,
+    state: km < 9000,
+    city: km < 4000
+  };
+  const minPop = km >= 9000 ? Infinity : km >= 4000 ? Infinity
+               : km >= 1500 ? 2000000 : km >= 700 ? 300000 : 20000;
+  const maxStates = km >= 9000 ? 34 : 48;
+  const pop = regionPopulation();
+
+  const countries = [], states = [], cities = [];
+  for (const cc of Object.keys(r.countries)) {
+    const c = r.countries[cc];
+    if (Geo.greatCircleKm(cLat, cLon, c.lat, c.lon) > reach) continue;
+    countries.push({ kind: "country", name: c.name, lat: c.lat, lon: c.lon, size: pop.country[cc] || 0 });
+  }
+  if (want.state) {
+    for (const key of Object.keys(r.admin1)) {
+      const s2 = r.admin1[key];
+      if (Geo.greatCircleKm(cLat, cLon, s2.lat, s2.lon) > reach) continue;
+      states.push({ kind: "state", name: s2.name, lat: s2.lat, lon: s2.lon, size: pop.admin1[key] || 0 });
+    }
+  }
+  if (want.city) {
+    const g = loadGazetteer();
+    if (g) {
+      for (let i = 0; i < g.length; i++) {
+        const p = g[i];
+        if (p.pop < minPop) continue;
+        if (Geo.greatCircleKm(cLat, cLon, p.lat, p.lon) > reach) continue;
+        cities.push({ kind: "city", name: p.display, lat: p.lat, lon: p.lon, size: p.pop || 0 });
+      }
+    }
+  }
+  // The biggest names first, and the screen decides how many fit: the panel drops
+  // anything that would overlap, so the order here is the priority.
+  countries.sort((a, b) => b.size - a.size);
+  states.sort((a, b) => b.size - a.size);
+  cities.sort((a, b) => b.size - a.size);
+  const out = [];
+  // At global zoom a country per 2 degrees is a wall of text: keep the weighty.
+  const capCountry = km >= 9000 ? 42 : 60;
+  for (let i = 0; i < countries.length && i < capCountry; i++) out.push(countries[i]);
+  for (let i = 0; i < states.length && i < maxStates; i++) out.push(states[i]);
+  for (const c3 of cities) out.push(c3);
+  return { ok: true, center: { lat: cLat, lon: cLon }, km, total: out.length, labels: out.slice(0, limit) };
+}
+
+function nearestStations(lat, lon, limit) {
+  const tex = loadStations();
+  if (!tex) return [];
+  const keep = [];
+  const blocks = Math.floor(STATION_TEX_ROWS / STATION_FIELDS);
+  for (let b = 0; b < blocks; b++) {
+    for (let c = 0; c < STATION_TEX_W; c++) {
+      const row = STATION_FIELDS * b;
+      const latV = value24(tex, c, row);
+      if (latV === 0 && value24(tex, c, row + 1) === 0) continue;
+      const sLat = latV / 16777215 * 180 - 90;
+      const sLon = value24(tex, c, row + 1) / 16777215 * 360 - 180;
+      const km = Geo.greatCircleKm(lat, lon, sLat, sLon);
+      keep.push({ idx: b * STATION_TEX_W + c, lat: sLat, lon: sLon, km: Math.round(km) });
+      if (keep.length > 4096) {                    // bounded memory on a 10k catalogue
+        keep.sort((a, b2) => a.km - b2.km);
+        keep.length = limit * 4;
+      }
+    }
+  }
+  keep.sort((a, b2) => a.km - b2.km);
+  return keep.slice(0, limit);
+}
+
+function stationAt(m, i) {
+  return {
+    idx: i,
+    name: String(m.name[i] || ""),
+    country: String(m.country[i] || ""),
+    cc: String(m.cc[i] || ""),
+    kbps: m.kbps ? m.kbps[i] : 0,
+    codec: String(m.codec[i] || ""),
+    lat: m.lat ? m.lat[i] : null,
+    lon: m.lon ? m.lon[i] : null,
+    est: m.est ? m.est[i] === 1 : false
+  };
+}
+
+function searchStations(q, limit) {
+  const m = loadMetaIndex();
+  if (!m) return { ok: false, error: "meta.json not found (the feeder has not run)" };
+  const needle = fold(String(q || "").trim());
+  if (needle.length < 2) return { ok: true, query: q, total: 0, matches: [] };
+  // Every word must appear: "antena juiz de fora" is a place plus a name, and a
+  // single-substring rule answered nothing for it.
+  const tokens = needle.split(/\s+/).filter((t) => t.length > 0);
+  const out = [];
+  const n = Number(m.n || (m.name ? m.name.length : 0));
+  for (let i = 0; i < n; i++) {
+    const name = fold(m.name[i]);
+    const country = fold(m.country[i]);
+    const cc = String(m.cc[i] || "").toLowerCase();
+    const hay = name + " " + country + " " + cc;
+    const allTokens = tokens.every((t) => hay.includes(t));
+    if (allTokens) {
+      out.push(stationAt(m, i));
+      if (out.length >= Math.min(Number(limit) || 20, 50)) break;
+    }
+  }
+  const place = lookupPlace(needle);
+  let nearby = [];
+  if (place) {
+    nearby = nearestStations(place.lat, place.lon, Math.min(Number(limit) || 20, 50));
+    // names and country for the nearby list, without walking meta.json again
+    const byIdx = new Map();
+    for (let i = 0; i < n; i++) byIdx.set(i, null);
+    for (const st of nearby) {
+      const rec = stationAt(m, st.idx);
+      st.name = rec.name; st.country = rec.country; st.cc = rec.cc;
+      st.kbps = rec.kbps; st.codec = rec.codec; st.est = rec.est;
+    }
+  }
+  return { ok: true, query: q, total: out.length, matches: out,
+           place: place ? { name: place.display, cc: place.cc, lat: place.lat, lon: place.lon, pop: place.pop } : null,
+           nearby };
+}
+
+function stationDetail(idx) {
+  const m = loadMetaIndex();
+  if (!m) return { ok: false, error: "meta.json not found" };
+  const i = Number(idx);
+  const n = Number(m.n || (m.name ? m.name.length : 0));
+  if (!Number.isInteger(i) || i < 0 || i >= n) return { ok: false, error: "no such station" };
+  return { ok: true, station: stationAt(m, i) };
+}
+
+// ---- the reading ---------------------------------------------------------
+
+function reading(lat, lon, km) {
+  const key = degreeKey(lat, lon);
+  const wantTile = Number.isFinite(km) && km > 0 && km <= TILE_BUDGET_KM;
+  let out = null;
+  let tileNote = null;
+
+  if (wantTile) {
+    const state = tileState.get(key);
+    if (state === "building") {
+      tileNote = "building tile";
+    } else if (state && state.startsWith("failed: ")) {
+      tileNote = state.slice(8);
+    } else if (existsSync(tilePath(lat, lon))) {
+      try {
+        const tile = readTile(lat, lon);
+        const v = Geo.tileCell(tile.data, tile.lat0, tile.lon0, lat, lon);
+        if (v !== null) {
+          out = {
+            lat, lon, elevationM: Math.round(v), sea: v <= 0,
+            resolutionDeg: 1 / 60, resolutionKm: 1.853,
+            medianErrorM: null, p95ErrorM: null,
+            reference: meta.vertical_reference || "mean sea level",
+            source: (meta.source || "ETOPO1") + " — 1' tile"
+          };
+          tileNote = "tile de 1'";
+        }
+      } catch (e) {
+        // A corrupt tile is an answer of its own: say so, and do not build over
+        // a file that exists — the reason it is broken is not ours to guess.
+        tileNote = "unreadable tile: " + e.message;
+      }
+    } else {
+      startBuild(lat, lon, key);
+      tileNote = "building tile";
+    }
+  }
+
+  if (!out) {
+    const g = loadGrid();
+    if (!g) return { ok: false, error: "assets/dem025.bin missing or of the wrong size" };
+    out = Geo.describe(g, lat, lon, meta);
+    if (wantTile && !tileNote) tileNote = "somente grade";
+  }
+  evictTiles();
+  return { ok: true, ...out, tile: tileNote };
+}
+
+// ---- the loop ------------------------------------------------------------
+
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const parts = line.trim().split(/\s+/);
+  if (parts.length === 0 || parts[0] === "") return;
+
+  if (parts[0] === "search") {
+    try {
+      const args = parts.slice(1);
+      const tail = args[args.length - 1];
+      const hasLimit = args.length > 1 && /^\d+$/.test(tail);
+      const query = (hasLimit ? args.slice(0, -1) : args).join(" ");
+      process.stdout.write(JSON.stringify(searchStations(query, hasLimit ? Number(tail) : 20)) + "\n");
+    }
+    catch (e) { process.stdout.write(JSON.stringify({ ok: false, error: String(e.message || e) }) + "\n"); }
+    return;
+  }
+  if (parts[0] === "station") {
+    try { process.stdout.write(JSON.stringify(stationDetail(parts[1])) + "\n"); }
+    catch (e) { process.stdout.write(JSON.stringify({ ok: false, error: String(e.message || e) }) + "\n"); }
+    return;
+  }
+  if (parts[0] === "labels") {
+    // Names for the globe, chosen by zoom so the overview is not a wall of text.
+    const cLat = Number(parts[1]), cLon = Number(parts[2]), km = Number(parts[3]);
+    const lim = Number(parts[4]) || 80;
+    if (!Number.isFinite(cLat) || !Number.isFinite(cLon) || !Number.isFinite(km)) {
+      process.stdout.write(JSON.stringify({ ok: false, error: "invalid view" }) + "\n");
+      return;
+    }
+    try { process.stdout.write(JSON.stringify(labelList(cLat, cLon, km, lim)) + "\n"); }
+    catch (e) { process.stdout.write(JSON.stringify({ ok: false, error: String(e.message || e) }) + "\n"); }
+    return;
+  }
+  if (parts[0] === "stations") {
+    const cLat = Number(parts[1]), cLon = Number(parts[2]), kms = Number(parts[3]), lim = Number(parts[4]);
+    if (!Number.isFinite(cLat) || !Number.isFinite(cLon)) {
+      process.stdout.write(JSON.stringify({ ok: false, error: "invalid centre" }) + "\n");
+      return;
+    }
+    try { process.stdout.write(JSON.stringify(stationList(cLat, cLon, kms, lim)) + "\n"); }
+    catch (e) { process.stdout.write(JSON.stringify({ ok: false, error: String(e.message || e) }) + "\n"); }
+    return;
+  }
+
+  if (parts[0] === "nearest") {
+    // A click on the globe has to become a station: the owner should not have to
+    // find the mark first, and at global zoom the marks are only a texture.
+    const qLat = Number(parts[1]), qLon = Number(parts[2]);
+    const maxKm = Number(parts[3]) || 60;
+    if (!Number.isFinite(qLat) || !Number.isFinite(qLon)) {
+      process.stdout.write(JSON.stringify({ ok: false, error: "invalid point" }) + "\n");
+      return;
+    }
+    try {
+      const best = nearestStations(qLat, qLon, 1);
+      if (!best.length || best[0].km > maxKm) {
+        process.stdout.write(JSON.stringify({ ok: true, station: null, km: null }) + "\n");
+        return;
+      }
+      const m = loadMetaIndex();          // the catalogue, not the terrain build
+      if (!m) { process.stdout.write(JSON.stringify({ ok: false, error: "no catalogue (the feeder has not run)" }) + "\n"); return; }
+      const st = stationAt(m, best[0].idx);
+      process.stdout.write(JSON.stringify({ ok: true, station: st, km: best[0].km }) + "\n");
+    } catch (e) {
+      process.stdout.write(JSON.stringify({ ok: false, error: String(e.message || e) }) + "\n");
+    }
+    return;
+  }
+
+  const lat = Number(parts[0]);
+  const lon = Number(parts[1]);
+  const km = Number(parts[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90) {
+    process.stdout.write(JSON.stringify({ ok: false, error: "invalid coordinate" }) + "\n");
+    return;
+  }
+  try {
+    process.stdout.write(JSON.stringify(reading(lat, lon, km)) + "\n");
+  } catch (e) {
+    process.stdout.write(JSON.stringify({ ok: false, error: String(e && e.message || e) }) + "\n");
+  }
+});
+rl.on("close", () => process.exit(0));

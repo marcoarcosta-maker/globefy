@@ -1,0 +1,301 @@
+#!/usr/bin/env node
+// globefy — the command line of the plugin, and the same code the panel will use.
+//
+//   globefy query <lat> <lon>       where, how high, on what resolution, how wrong
+//   globefy query <lat> <lon> --json
+//   globefy tile <lat> <lon>        build the 1' tile for that degree, if the source is here
+//   globefy info                    what the shipped datasets are
+//
+// Geo.js is the single implementation: the CLI loads it exactly as the tests do
+// (a QML ".pragma library" script run in a plain context), so a reading in the
+// terminal and a reading under the pointer can never disagree.
+
+import { readFileSync, existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { execFileSync, spawn } from "node:child_process";
+import vm from "node:vm";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "..");
+const assets = join(root, "assets");
+
+function loadGeo() {
+  const source = readFileSync(join(root, "Geo.js"), "utf8").replace(/^\.pragma library\s*/, "");
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(source, ctx);
+  return ctx;
+}
+
+const Geo = loadGeo();
+
+function loadGrid() {
+  const path = join(assets, "dem025.bin");
+  if (!existsSync(path)) {
+    console.error("globefy: assets/dem025.bin is missing — run tools/build-terrain.sh");
+    process.exit(2);
+  }
+  const buf = readFileSync(path);
+  const data = new Int16Array(buf.buffer, buf.byteOffset, buf.length / 2);
+  return { data, w: 1440, h: 720 };
+}
+
+function loadMeta() {
+  const path = join(assets, "terrain.build.json");
+  if (!existsSync(path)) return {};
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+function parsePoint(args) {
+  const lat = Number(args[0]);
+  const lon = Number(args[1]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    console.error("globefy: need a latitude in [-90, 90] and a longitude in [-180, 180]");
+    process.exit(2);
+  }
+  return { lat, lon };
+}
+
+function tilePath(lat, lon) {
+  const i = Math.floor(lat);
+  const j = Math.floor(lon);
+  const cache = process.env.XDG_CACHE_HOME || join(process.env.HOME || ".", ".cache");
+  return join(cache, "globefy", "dem", `t_${i}_${j}.bin`);
+}
+
+function readTile(lat, lon) {
+  const path = tilePath(lat, lon);
+  if (!existsSync(path)) return null;
+  const buf = readFileSync(path);
+  if (buf.length !== 60 * 60 * 2) return null;
+  return { data: new Int16Array(buf.buffer, buf.byteOffset, buf.length / 2), lat0: Math.floor(lat), lon0: Math.floor(lon) };
+}
+
+function report(lat, lon, opts) {
+  const meta = loadMeta();
+  const tile = readTile(lat, lon);
+  let out;
+  if (tile) {
+    const value = Geo.tileCell(tile.data, tile.lat0, tile.lon0, lat, lon);
+    if (value !== null) {
+      out = {
+        lat, lon, elevationM: Math.round(value), sea: value <= 0,
+        resolutionDeg: 1 / 60, resolutionKm: 1.853,
+        medianErrorM: null, p95ErrorM: null,
+        reference: meta.vertical_reference || "mean sea level",
+        source: (meta.source || "ETOPO1") + " — 1' tile"
+      };
+    }
+  }
+  if (!out) {
+    const grid = loadGrid();
+    out = Geo.describe(grid, lat, lon, meta);
+  }
+  return out;
+}
+
+function printHuman(r) {
+  const kind = r.sea ? "sea" : "land";
+  const source = /tile/i.test(r.source) ? "ETOPO1 (NOAA/NCEI), 1' tile" : "ETOPO1 (NOAA/NCEI), 0.25° grid";
+  const lines = [
+    `Point      ${Geo.formatLat(r.lat)}  ${Geo.formatLon(r.lon)}`,
+    `Elevation  ${r.elevationM >= 0 ? "" : "−"}${Math.abs(r.elevationM)} m  (${kind})`,
+    `Source     ${source}`
+  ];
+  if (r.p95ErrorM !== null) {
+    lines.push(`Resolution ${r.resolutionKm.toFixed(1)} km — median error ${r.medianErrorM} m, p95 ${r.p95ErrorM} m`);
+  } else {
+    lines.push(`Resolution ${r.resolutionKm.toFixed(1)} km — 1 arc-minute sample`);
+  }
+  lines.push("Datum      " + Geo.referenceText(r.reference));
+  console.log(lines.join("\n"));
+}
+
+const [cmd, ...rest] = process.argv.slice(2);
+const json = rest.includes("--json");
+const args = rest.filter((a) => a !== "--json");
+
+// ---- audio: the player is a separate MPRIS daemon (player/globefy-player) --
+const BUS = "org.mpris.MediaPlayer2.globefy";
+const OBJ = "/org/mpris/MediaPlayer2";
+const IFACE = "org.mpris.MediaPlayer2.Player";
+const OWN = "org.globefy.Player1";
+
+function runtimeDir() {
+  const base = process.env.XDG_RUNTIME_DIR;
+  return base ? join(base, "globefy") : null;
+}
+
+function gdbus(...call) {
+  try {
+    return execFileSync("gdbus", ["call", "--session", "--dest", BUS, "--object-path", OBJ, ...call],
+      { encoding: "utf8", timeout: 8000 });
+  } catch (e) {
+    return null;
+  }
+}
+
+function playerStatus() {
+  const out = gdbus("--method", "org.freedesktop.DBus.Properties.Get", IFACE, "PlaybackStatus");
+  if (!out) return null;
+  const m = out.match(/'([^']*)'/);
+  return m ? m[1] : null;
+}
+
+function sleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+
+function ensurePlayer() {
+  if (playerStatus() !== null) return true;
+  const runtime = runtimeDir();
+  if (!runtime) { console.error("globefy: no XDG_RUNTIME_DIR"); return false; }
+  const player = join(root, "player", "globefy-player");
+  const child = spawn("/usr/bin/python3", [player], { detached: true, stdio: "ignore", env: process.env });
+  child.unref();
+  for (let i = 0; i < 40; i++) {
+    sleep(150);
+    if (playerStatus() !== null) return true;
+  }
+  return false;
+}
+
+function stationsPath() {
+  const runtime = runtimeDir();
+  return runtime ? join(runtime, "meta.json") : null;
+}
+
+function loadStations() {
+  const path = stationsPath();
+  if (!path || !existsSync(path)) return null;
+  const meta = JSON.parse(readFileSync(path, "utf8"));
+  return meta;
+}
+
+// Substring search over the kept catalogue, ranked by clickcount already.
+function findStations(meta, query) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return [];
+  const out = [];
+  for (let i = 0; i < meta.n; i++) {
+    const name = String(meta.name[i] || "");
+    const country = String(meta.country[i] || "");
+    const cc = String(meta.cc[i] || "");
+    if (name.toLowerCase().includes(q) || cc.toLowerCase() === q
+        || country.toLowerCase().includes(q)) {
+      out.push({ index: i, name, country, cc, kbps: meta.kbps[i], codec: meta.codec[i],
+                 url: meta.url[i], lat: meta.lat[i], lon: meta.lon[i] });
+    }
+  }
+  return out;
+}
+
+function printStations(list, limit = 10) {
+  if (list.length === 0) {
+    console.log("no station matches");
+    return;
+  }
+  for (const s of list.slice(0, limit)) {
+    console.log(`  [#${s.index}] ${s.name.slice(0, 48).padEnd(50)} ${s.cc.padEnd(3)} ${String(s.kbps).padStart(4)} kbps  ${s.codec}`);
+  }
+  if (list.length > limit) console.log(`  … and ${list.length - limit} more`);
+}
+
+if (cmd === "query") {
+  const { lat, lon } = parsePoint(args);
+  const r = report(lat, lon);
+  if (json) console.log(JSON.stringify(r, null, 2));
+  else printHuman(r);
+} else if (cmd === "tile") {
+  const { lat, lon } = parsePoint(args);
+  const target = tilePath(lat, lon);
+  try {
+    const out = execFileSync(join(root, "tools", "dem-tile.py"),
+      ["--lat", String(lat), "--lon", String(lon), "--out", target],
+      { encoding: "utf8" });
+    process.stdout.write(out);
+  } catch (e) {
+    console.error("globefy: " + (e.stderr || e.message));
+    process.exit(2);
+  }
+} else if (cmd === "stations") {
+  const meta = loadStations();
+  if (!meta) { console.error("globefy: no catalogue yet — the plugin fetches it on first start"); process.exit(2); }
+  const list = findStations(meta, args.join(" "));
+  printStations(list, 20);
+} else if (cmd === "play") {
+  const meta = loadStations();
+  if (!meta) { console.error("globefy: no catalogue yet — the plugin fetches it on first start"); process.exit(2); }
+  let query = args.filter((a) => a !== "--dry-run").join(" ").trim();
+  let list;
+  const byIndex = query.match(/^#(\d+)$/);
+  if (byIndex) {
+    const i = Number(byIndex[1]);
+    list = [{ index: i, name: String(meta.name[i] || ""), country: String(meta.country[i] || ""),
+              cc: String(meta.cc[i] || ""), kbps: meta.kbps[i], codec: meta.codec[i], url: meta.url[i] }];
+  } else {
+    list = findStations(meta, query);
+  }
+  if (list.length === 0) { printStations(list); process.exit(2); }
+  const pick = list[0];
+  if (args.includes("--dry-run")) {
+    // Say which station a query or #index resolves to, and play nothing. Used by
+    // the tests and by anyone who wants to know before the speakers do.
+    console.log(JSON.stringify({ index: pick.index, name: pick.name, country: pick.country,
+                                 cc: pick.cc, kbps: pick.kbps, codec: pick.codec, url: pick.url }));
+    process.exit(0);
+  }
+  if (!ensurePlayer()) { console.error("globefy: the player did not come up (python-dbus? mpv?)"); process.exit(3); }
+  const reply = gdbus("--method", OWN + ".PlayUrl", pick.url, pick.name, pick.country);
+  if (!reply || !reply.includes("true")) {
+    console.error(`globefy: could not start "${pick.name}" — the stream refused or is dead`);
+    const others = list.slice(1, 4);
+    if (others.length) { console.error("other options:"); printStations(others); }
+    process.exit(4);
+  }
+  console.log(`playing  ${pick.name} · ${pick.country || pick.cc} · ${pick.kbps} kbps ${pick.codec}`);
+} else if (cmd === "pause" || cmd === "resume" || cmd === "stop") {
+  if (!ensurePlayer()) { console.error("globefy: the player is not running"); process.exit(3); }
+  const method = cmd === "pause" ? "Pause" : cmd === "resume" ? "Play" : "Stop";
+  if (!gdbus("--method", IFACE + "." + method)) { console.error("globefy: the player did not answer"); process.exit(3); }
+  const s = playerStatus();
+  console.log(s ? s.toLowerCase() : "ok");
+} else if (cmd === "volume") {
+  const pct = Number(args[0]);
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) { console.error("globefy: volume wants 0..100"); process.exit(2); }
+  if (!ensurePlayer()) { console.error("globefy: the player is not running"); process.exit(3); }
+  const out = gdbus("--method", OWN + ".SetVolume", String(Math.round(pct)));
+  console.log(out && out.includes("true") ? `volume ${Math.round(pct)}%` : "globefy: the player refused the volume");
+} else if (cmd === "sinks") {
+  try {
+    process.stdout.write(execFileSync("pactl", ["list", "short", "sinks"], { encoding: "utf8" }));
+  } catch (e) {
+    console.error("globefy: pactl not available");
+    process.exit(3);
+  }
+} else if (cmd === "sink") {
+  const name = args.join(" ").trim();
+  if (!name) { console.error("globefy: sink wants a device name (see `globefy sinks`)"); process.exit(2); }
+  if (!ensurePlayer()) { console.error("globefy: the player is not running"); process.exit(3); }
+  const out = gdbus("--method", OWN + ".SetSink", name);
+  console.log(out && out.includes("true") ? `sink: ${name}` : "globefy: the player refused that sink");
+} else if (cmd === "status") {
+  const out = gdbus("--method", OWN + ".GetStatus");
+  if (!out) { console.log("player  stopped"); process.exit(0); }
+  console.log(out.trim());
+} else if (cmd === "info") {
+  const meta = loadMeta();
+  const grid = loadGrid();
+  console.log(JSON.stringify({
+    source: meta.source, cells: meta.cells, range_m: meta.range_m,
+    texture: meta.texture && { size: meta.texture.size, bytes: meta.texture.bytes },
+    grid: { size: [grid.w, grid.h], resolutionDeg: 0.25 },
+    grid_error_vs_source: meta.grid_error_vs_source,
+    vertical_reference: meta.vertical_reference,
+    built_at_utc: meta.built_at_utc
+  }, null, 2));
+} else {
+  console.error("usage: globefy query <lat> <lon> [--json] | tile <lat> <lon> | info\n"
+    + "       globefy stations <texto> | play <texto|#n> | pause | resume | stop\n"
+    + "       globefy volume <0..100> | sinks | sink <nome> | status");
+  process.exit(2);
+}

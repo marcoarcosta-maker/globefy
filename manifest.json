@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.marcoarcosta-maker.globefy",
+  "name": "Globefy",
+  "version": "1.0.0",
+  "author": "marcoarcosta-maker",
+  "license": "MIT",
+  "description": "A layered globe for the Omarchy desktop: live radio and terrain elevation/bathymetry, each layer loaded only while it is shown.",
+  "homepage": "https://github.com/marcoarcosta-maker/globefy",
+  "repository": "https://github.com/marcoarcosta-maker/globefy",
+  "keywords": [
+    "globe",
+    "radio",
+    "elevation",
+    "bathymetry",
+    "terrain",
+    "geodesy",
+    "layers"
+  ],
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Globefy",
+    "description": "Radio stations around you, and the Globefy globe",
+    "category": "Info",
+    "aliases": [
+      "globefy",
+      "globe",
+      "radio",
+      "terrain",
+      "elevation"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "units": "auto",
+      "home": "",
+      "radiusKm": 100
+    },
+    "schema": [
+      {
+        "key": "units",
+        "type": "enum",
+        "label": "Units",
+        "options": [
+          "auto",
+          "metric",
+          "imperial"
+        ],
+        "defaultValue": "auto",
+        "description": "auto follows your locale. metric shows metres, imperial feet."
+      },
+      {
+        "key": "home",
+        "type": "string",
+        "label": "Your location: latitude,longitude",
+        "defaultValue": "",
+        "description": "For example -23.55,-46.63. Empty counts the whole catalogue instead of a circle around you."
+      },
+      {
+        "key": "radiusKm",
+        "type": "integer",
+        "label": "Radius (km)",
+        "min": 5,
+        "max": 2000,
+        "step": 5,
+        "defaultValue": 100,
+        "description": "How far from your location the pill counts radio stations."
+      },
+      {
+        "key": "language",
+        "type": "enum",
+        "label": "Language",
+        "options": [
+          "auto",
+          "en",
+          "pt"
+        ],
+        "defaultValue": "auto",
+        "description": "auto follows your locale. The interface is English or Brazilian Portuguese."
+      }
+    ]
+  }
+}

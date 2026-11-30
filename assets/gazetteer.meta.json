@@ -1,0 +1,13 @@
+{
+ "file": "gazetteer.bin",
+ "entries": 32185,
+ "bytes": 1214430,
+ "sha256": "dbb80bc1aeaf168ba6d37be30b7e12b81e51352f957df3f25f870b9056efc7a9",
+ "countries": 210,
+ "admin1": 2737,
+ "regionsBytes": 200334,
+ "source": "GeoNames cities15000 + admin1CodesASCII + countryInfo",
+ "url": "https://download.geonames.org/export/dump/",
+ "license": "CC BY 4.0 (attribution required, no share-alike)",
+ "min_population": 15000
+}

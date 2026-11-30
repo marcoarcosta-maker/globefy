@@ -1,0 +1,396 @@
+#!/usr/bin/python3
+"""globefy-player — the audio engine: mpv plus an MPRIS face.
+
+Why a separate, long-lived process: QML must never block on a network stream,
+and Omarchy's media widget speaks MPRIS. mpv runs under this daemon, which
+publishes org.mpris.MediaPlayer2.globefy, and the CLI (and, from E8, the globe's
+card) drive it over D-Bus.
+
+Rules it keeps (docs/ARCHITECTURE.md, "E9"):
+  - nothing is recorded: there is no capture path at all;
+  - nothing plays by itself: a stream starts only on an explicit PlayUrl;
+  - a dead stream is reported, not swallowed: the state shows the failure and
+    the caller decides between retrying and moving on;
+  - the daemon exits five minutes after the player stops, so it never lingers.
+
+Run: /usr/bin/python3 globefy-player [--runtime-dir DIR] [--mpv-args '...']
+Needs: python-dbus and python-gobject (the system python has them), mpv.
+
+dbus-python has no property decorator, so org.freedesktop.DBus.Properties is
+implemented by hand below — Get, GetAll, Set and PropertiesChanged.
+"""
+
+import argparse
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+try:
+    import dbus
+    import dbus.service
+    from dbus.mainloop.glib import DBusGMainLoop
+    from gi.repository import GLib
+except ImportError as exc:  # reported to the caller, never swallowed
+    sys.stderr.write("globefy-player: missing %s (needs python-dbus and python-gobject)\n" % exc)
+    raise SystemExit(3)
+
+BUS_NAME = "org.mpris.MediaPlayer2.globefy"
+OBJECT_PATH = "/org/mpris/MediaPlayer2"
+IFACE_ROOT = "org.mpris.MediaPlayer2"
+IFACE_PLAYER = "org.mpris.MediaPlayer2.Player"
+IFACE_PROPS = "org.freedesktop.DBus.Properties"
+IFACE_GLOBEFY = "org.globefy.Player1"
+
+IDLE_EXIT_SECONDS = 300
+
+
+class Mpv:
+    """A thin client for mpv's JSON IPC socket: one command at a time.
+
+    mpv interleaves asynchronous event lines with the reply, so every command
+    carries a request_id and the reader skips anything that is not the answer
+    to this request. Reading only the first line (the first implementation)
+    mistook an event for a failure and dropped real replies.
+    """
+
+    def __init__(self, path):
+        self.path = path
+        self._lock = threading.Lock()
+        self._seq = 0
+
+    def command(self, *args, timeout=5.0):
+        with self._lock:
+            self._seq += 1
+            rid = self._seq
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(timeout)
+            try:
+                s.connect(self.path)
+                payload = json.dumps({"command": list(args), "request_id": rid})
+                s.sendall((payload + "\n").encode("utf-8"))
+                buf = b""
+                deadline = time.time() + timeout
+                while time.time() < deadline:
+                    if b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        if not line.strip():
+                            continue
+                        try:
+                            msg = json.loads(line.decode("utf-8", "replace"))
+                        except ValueError:
+                            continue
+                        if msg.get("request_id") != rid:
+                            continue          # an event, not our answer
+                        return msg
+                    chunk = s.recv(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+                return None
+            except (OSError, ValueError):
+                return None
+            finally:
+                s.close()
+
+    def get(self, prop, timeout=5.0):
+        reply = self.command("get_property", prop, timeout=timeout)
+        if isinstance(reply, dict) and reply.get("error") == "success":
+            return reply.get("data")
+        return None
+
+
+class Player(dbus.service.Object):
+    def __init__(self, bus, mpv, runtime_dir):
+        super().__init__(dbus.service.BusName(BUS_NAME, bus=bus), OBJECT_PATH)
+        self.mpv = mpv
+        self.runtime_dir = runtime_dir
+        self.title = ""
+        self.artist = ""
+        self.url = ""
+        self.status = "Stopped"
+        self.error = ""
+        self.volume = 1.0
+        self.last_active = time.time()
+        self._last_payload = None
+        GLib.timeout_add(500, self.poll)
+
+    # ---- mpv -> state ----------------------------------------------------
+    def poll(self):
+        idle = self.mpv.get("idle-active")
+        pause = self.mpv.get("pause")
+        path = self.mpv.get("path")
+        vol = self.mpv.get("volume")
+        if vol is not None:
+            try:
+                self.volume = max(0.0, min(1.0, float(vol) / 100.0))
+            except (TypeError, ValueError):
+                pass
+        if idle is True:
+            if self.status in ("Playing", "Paused"):
+                self.status = "Stopped"
+                self.error = "stream ended"
+        elif path:
+            self.status = "Paused" if pause else "Playing"
+            self.error = ""
+            self.last_active = time.time()
+            if not self.url:
+                self.url = str(path)
+        self.notify()
+        if self.status in ("Playing", "Paused"):
+            self.last_active = time.time()
+        elif time.time() - self.last_active > IDLE_EXIT_SECONDS:
+            self.quit_now()
+            return False
+        return True
+
+    def payload(self):
+        return (self.status, self.title, self.artist, self.url, self.error, round(self.volume, 3))
+
+    def notify(self):
+        p = self.payload()
+        if p == self._last_payload:
+            return
+        self._last_payload = p
+        self.PropertiesChanged(IFACE_PLAYER, {
+            "PlaybackStatus": dbus.String(self.status),
+            "Volume": dbus.Double(self.volume),
+            "Metadata": self.metadata(),
+        }, [])
+
+    def metadata(self):
+        if not self.url:
+            return dbus.Dictionary({}, signature="sv")
+        return dbus.Dictionary({
+            "mpris:trackid": dbus.ObjectPath("/org/globefy/track/1"),
+            "xesam:title": dbus.String(self.title or "Radio"),
+            "xesam:artist": dbus.Array([dbus.String(self.artist or "")], signature="s"),
+            "xesam:url": dbus.String(self.url),
+        }, signature="sv")
+
+    # ---- property table (dbus-python has no @property decorator) ---------
+    def root_properties(self):
+        return {
+            "Identity": dbus.String("Globefy"),
+            "DesktopEntry": dbus.String("globefy"),
+            "CanQuit": dbus.Boolean(True),
+            "CanRaise": dbus.Boolean(False),
+            "HasTrackList": dbus.Boolean(False),
+            "SupportedUriSchemes": dbus.Array(["http", "https", "file"], signature="s"),
+            "SupportedMimeTypes": dbus.Array(["audio/mpeg", "audio/aac", "audio/ogg"], signature="s"),
+        }
+
+    def player_properties(self):
+        return {
+            "PlaybackStatus": dbus.String(self.status),
+            "Metadata": self.metadata(),
+            "Volume": dbus.Double(round(self.volume, 3)),
+            "Rate": dbus.Double(1.0),
+            "MinimumRate": dbus.Double(1.0),
+            "MaximumRate": dbus.Double(1.0),
+            "CanPlay": dbus.Boolean(True),
+            "CanPause": dbus.Boolean(True),
+            "CanGoNext": dbus.Boolean(False),
+            "CanGoPrevious": dbus.Boolean(False),
+            "CanSeek": dbus.Boolean(True),
+            "CanControl": dbus.Boolean(True),
+        }
+
+    @dbus.service.method(IFACE_PROPS, in_signature="ss", out_signature="v")
+    def Get(self, interface, prop):
+        return self._lookup(str(interface), str(prop))
+
+    @dbus.service.method(IFACE_PROPS, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, interface):
+        name = str(interface)
+        if name == IFACE_ROOT:
+            return dbus.Dictionary(self.root_properties(), signature="sv")
+        if name == IFACE_PLAYER:
+            return dbus.Dictionary(self.player_properties(), signature="sv")
+        return dbus.Dictionary({}, signature="sv")
+
+    @dbus.service.method(IFACE_PROPS, in_signature="ssv", out_signature="")
+    def Set(self, interface, prop, value):
+        if str(prop) == "Volume":
+            self.set_volume(float(value) * 100.0)
+
+    @dbus.service.signal(IFACE_PROPS, signature="sa{sv}as")
+    def PropertiesChanged(self, interface, changed, invalidated):
+        pass
+
+    def _lookup(self, interface, prop):
+        table = self.player_properties() if interface == IFACE_PLAYER else self.root_properties()
+        if prop not in table:
+            raise dbus.exceptions.DBusException("org.freedesktop.DBus.Error.InvalidArgs",
+                                                "no such property: %s" % prop)
+        return table[prop]
+
+    # ---- MPRIS root ------------------------------------------------------
+    @dbus.service.method(IFACE_ROOT, in_signature="", out_signature="")
+    def Raise(self):
+        pass
+
+    @dbus.service.method(IFACE_ROOT, in_signature="", out_signature="")
+    def Quit(self):
+        GLib.idle_add(self.quit_now)
+
+    # ---- MPRIS player ----------------------------------------------------
+    @dbus.service.method(IFACE_PLAYER, in_signature="", out_signature="")
+    def Play(self):
+        self.mpv.command("set_property", "pause", "no")
+        self.status = "Playing"
+        self.notify()
+
+    @dbus.service.method(IFACE_PLAYER, in_signature="", out_signature="")
+    def Pause(self):
+        self.mpv.command("set_property", "pause", "yes")
+        self.status = "Paused"
+        self.notify()
+
+    @dbus.service.method(IFACE_PLAYER, in_signature="", out_signature="")
+    def PlayPause(self):
+        if self.status == "Playing":
+            self.Pause()
+        else:
+            self.Play()
+
+    @dbus.service.method(IFACE_PLAYER, in_signature="", out_signature="")
+    def Stop(self):
+        self.mpv.command("stop")
+        self.status = "Stopped"
+        self.url = ""
+        self.title = ""
+        self.artist = ""
+        self.notify()
+
+    @dbus.service.method(IFACE_PLAYER, in_signature="x", out_signature="")
+    def Seek(self, offset):
+        self.mpv.command("seek", int(offset) / 1e6, "relative")
+
+    # ---- our own interface: what MPRIS has no word for -------------------
+    @dbus.service.method(IFACE_GLOBEFY, in_signature="sss", out_signature="b")
+    def PlayUrl(self, url, title, artist):
+        """Load a stream and start it. Refuses anything that is not http(s)/file."""
+        u = str(url).strip()
+        if not (u.startswith("http://") or u.startswith("https://") or u.startswith("file://")):
+            self.error = "refused a non-http(s) stream"
+            self.notify()
+            return dbus.Boolean(False)
+        self.title = str(title)[:160]
+        self.artist = str(artist)[:80]
+        self.url = u
+        reply = self.mpv.command("loadfile", u, "replace")
+        if not (isinstance(reply, dict) and reply.get("error") == "success"):
+            self.error = "mpv refused the stream"
+            self.status = "Stopped"
+            self.notify()
+            return dbus.Boolean(False)
+        self.mpv.command("set_property", "pause", "no")
+        self.status = "Playing"
+        self.error = ""
+        self._last_payload = None
+        self.notify()
+        return dbus.Boolean(True)
+
+    @dbus.service.method(IFACE_GLOBEFY, in_signature="s", out_signature="b")
+    def SetSink(self, device):
+        """Route the audio to a PipeWire/PulseAudio sink (mpv's audio-device)."""
+        d = str(device).strip()
+        if not d:
+            return dbus.Boolean(False)
+        reply = self.mpv.command("set_property", "audio-device", d)
+        return dbus.Boolean(isinstance(reply, dict) and reply.get("error") == "success")
+
+    @dbus.service.method(IFACE_GLOBEFY, in_signature="i", out_signature="b")
+    def SetVolume(self, percent):
+        return dbus.Boolean(self.set_volume(float(percent)))
+
+    def set_volume(self, percent):
+        v = max(0.0, min(100.0, percent))
+        reply = self.mpv.command("set_property", "volume", str(round(v)))
+        if not (isinstance(reply, dict) and reply.get("error") == "success"):
+            return False
+        self.volume = v / 100.0
+        self.notify()
+        return True
+
+    @dbus.service.method(IFACE_GLOBEFY, in_signature="", out_signature="a{sv}")
+    def GetStatus(self):
+        return dbus.Dictionary({
+            "status": dbus.String(self.status),
+            "title": dbus.String(self.title),
+            "artist": dbus.String(self.artist),
+            "url": dbus.String(self.url),
+            "error": dbus.String(self.error),
+            "volume": dbus.Double(self.volume),
+        }, signature="sv")
+
+    def quit_now(self):
+        try:
+            self.mpv.command("quit")
+        except Exception:
+            pass
+        os._exit(0)
+
+
+def wait_for_socket(path, timeout=5.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if os.path.exists(path):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--runtime-dir", default=None)
+    ap.add_argument("--mpv-args", default="", help="extra mpv arguments, space separated")
+    args = ap.parse_args()
+
+    runtime = args.runtime_dir or ((os.environ.get("XDG_RUNTIME_DIR") or "") + "/globefy")
+    if not os.environ.get("XDG_RUNTIME_DIR") and not args.runtime_dir:
+        sys.stderr.write("globefy-player: no XDG_RUNTIME_DIR\n")
+        raise SystemExit(2)
+    os.makedirs(runtime, mode=0o700, exist_ok=True)
+    sock = os.path.join(runtime, "mpv.sock")
+    if os.path.exists(sock):
+        os.unlink(sock)
+    log = open(os.path.join(runtime, "mpv.log"), "ab", buffering=0)
+
+    mpv_bin = shutil.which("mpv")
+    if not mpv_bin:
+        sys.stderr.write("globefy-player: mpv not found\n")
+        raise SystemExit(3)
+    cmd = [mpv_bin, "--no-video", "--idle=yes", "--force-window=no", "--no-terminal",
+           "--input-ipc-server=" + sock, "--volume=100", "--audio-display=no"]
+    cmd += [a for a in args.mpv_args.split() if a]
+    proc = subprocess.Popen(cmd, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+    if not wait_for_socket(sock):
+        proc.terminate()
+        sys.stderr.write("globefy-player: mpv did not open its IPC socket\n")
+        raise SystemExit(3)
+
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.SessionBus()
+    Player(bus, Mpv(sock), runtime)
+
+    def shutdown(*_):
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        raise SystemExit(0)
+
+    import signal
+    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, shutdown)
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    main()
