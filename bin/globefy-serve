@@ -142,12 +142,13 @@ function startBuild(lat, lon, key) {
 }
 
 
-// ---- fine geography tiles (coast and municipal lines, 2026-11-30) ---------
+// ---- fine geography tiles (the coastline, 2026-11-30) ---------------------
 // The base map carries 0.088 deg per texel. At the closest zoom one of those
 // texels covers 53 screen pixels, the shoreline becomes a 53-pixel gradient and
 // a town on the beach lands inside it. Below GEO_ABOVE_KM the panel asks for a
 // tile cut from the source vectors for the ground it is showing; the tile holds
-// the land mask (R) and the distance to the nearest municipal boundary (G).
+// the land mask in R. (G carried a municipal distance field for one day; the
+// owner removed that layer on 2026-11-30.)
 const GEO_ABOVE_KM = 600;            // above this the base map still answers
 const GEO_SPAN_LOW = 8;              // degrees per tile near the equator
 const GEO_SPAN_HIGH = 16;            // and higher up, where a degree is shorter
@@ -171,11 +172,6 @@ function geoCell(lat, lon) {
 }
 
 const geoTileFile = (cell) => join(geoDir, `g_${cell.lat0}_${cell.lon0}_s${cell.span}.png`);
-const geoSidecar = (cell) => join(geoDir, `g_${cell.lat0}_${cell.lon0}_s${cell.span}.json`);
-
-function geoTileInfo(cell) {
-  try { return JSON.parse(readFileSync(geoSidecar(cell), "utf8")); } catch { return {}; }
-}
 
 function evictGeoTiles() {
   try {
@@ -185,7 +181,7 @@ function evictGeoTiles() {
     const doomed = aged.slice(0, files.length - GEO_LIMIT);
     for (const e of doomed) {
       try { unlinkSync(join(geoDir, e.f)); } catch { /* gone */ }
-      try { unlinkSync(join(geoDir, e.f.replace(/\.png$/, ".json"))); } catch { /* none */ }
+      try { unlinkSync(join(geoDir, e.f.replace(/\.png$/, ".json"))); } catch { /* a sidecar from an older build */ }
     }
     return doomed.length;
   } catch { return 0; }
@@ -235,10 +231,8 @@ function geoTile(lat, lon) {
   if (existsSync(file)) {
     geoState.delete(cell.key);
     try { utimesSync(file, new Date(), new Date()); } catch { /* read-only cache */ }
-    const info = geoTileInfo(cell);
     evictGeoTiles();
-    return { ok: true, path: file, ...box, municipal: info.municipal === true,
-             size: info.size || 2048 };
+    return { ok: true, path: file, ...box, size: 2048 };
   }
   const state = geoState.get(cell.key);
   if (state === "building") return { ok: true, building: true, ...box };

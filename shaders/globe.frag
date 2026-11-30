@@ -45,18 +45,17 @@ layout(std140, binding = 0) uniform buf {
     vec4 division;         // x = state fade, y = retired (was the urban footprint), z/w = half width
     vec4 division2;        // x/y = the field's range in degrees, z = antialias width
     vec4 divisionInk;      // rgb = ink, a = strength for states
-    // Fine geography tile (2026-11-30): the coast and the municipal lines cut
-    // from the source vectors, in the fragment's own degrees. x = weight, y/z =
-    // the tile's south-west corner, w = its span.
+    // Fine geography tile (2026-11-30): the coast cut from the source vectors,
+    // in the fragment's own degrees. x = weight, y/z = the tile's south-west
+    // corner, w = its span.
     vec4 geo;
-    vec4 geo2;             // x = municipal half width in texels, z = the tile has any
 } ubuf;
 
 layout(binding = 1) uniform sampler2D basemap;
 layout(binding = 2) uniform sampler2D terrain;   // S2: R hillshade, G depth, B elevation
 layout(binding = 3) uniform sampler2D radioDensity;   // E8: log2 station count per 1° cell
 layout(binding = 4) uniform sampler2D statesSdf;      // distance to the nearest first-level line
-layout(binding = 5) uniform sampler2D geoTile;        // R land mask, G municipal distance
+layout(binding = 5) uniform sampler2D geoTile;        // R land mask
 
 const float PI = 3.14159265359;
 
@@ -241,21 +240,8 @@ void main()
         }
         // The urban footprint that used to live here was a built-up AREA at
         // 4.9 km per texel — at close range a grey smear that covered the sea as
-        // readily as the town. The municipal outline from the fine tile replaces
-        // it (2026-11-30); `division.y` is kept as a slot so the block does not
-        // shift, and the project no longer ships that texture.
-    }
-
-    // --- municipal boundaries, from the same tile --------------------------
-    // Two jurisdictions meeting: the line the owner asked for instead of the
-    // built-up footprint. Half width in the tile's texels, so it stays one
-    // screen pixel however far the tile is magnified.
-    if (ubuf.geo2.z > 0.5 && geoW > 0.01) {
-        float dm = geo.g * 16.0;
-        float halfW = max(ubuf.geo2.x, 0.02);   // "half" is reserved in GLSL
-        float aaM = max(fwidth(dm) * 0.75, 0.10);
-        float a = 1.0 - smoothstep(halfW, halfW + aaM, dm);
-        col = mix(col, ubuf.divisionInk.rgb, a * geoW * ubuf.divisionInk.a * 0.85);
+        // readily as the town. It was removed on 2026-11-30 and nothing replaced
+        // it; `division.y` stays as a slot so the block does not shift.
     }
 
     // --- E8: radio density ------------------------------------------------

@@ -122,18 +122,12 @@ Item {
   // The base map carries 0.088 deg per texel; at the closest zoom one texel
   // covers 53 screen pixels and a town on the beach lands inside the gradient.
   // Below the zoom where that happens the panel lends us a tile cut from the
-  // source vectors for this ground: R land mask, G distance to the nearest
-  // municipal boundary. Empty means the base map still tells the truth.
+  // source vectors for this ground: the land mask in R. Empty means the base
+  // map still tells the truth.
   property string geoTilePath: ""
   property real geoLat0: 0          // south-west corner of the tile, degrees
   property real geoLon0: 0
   property real geoSpan: 8
-  property int geoSize: 2048
-  property bool geoMunicipal: false
-  // Half the municipal line, in the tile's own texels: one screen pixel is
-  // degPerPixel degrees, and one texel is geoSpan/geoSize of them.
-  readonly property real geoMuniTexels: geoSpan > 0
-    ? Math.max(0.30, degPerPixel * 0.5 * geoSize / geoSpan) : 0
   // Both textures must be in before the shader samples them: a missing terrain
   // would paint every land cell as sea level (elev 0) instead of saying nothing.
   readonly property bool ready: mapImage.status === Image.Ready
@@ -191,8 +185,9 @@ Item {
 
     // Division layer: half widths in degrees, so one screen pixel stays one pixel
     // at any zoom — the request that a line never becomes a band.
-    // y carries nothing now: it was the urban footprint, replaced by the
-    // municipal outline of the fine tile (2026-11-30).
+    // y carries nothing now: it was the built-up footprint, removed on
+    // 2026-11-30 and replaced by nothing — the owner took the municipal outline
+    // out the same day.
     property vector4d division: Qt.vector4d(root.stateFade, 0,
                                            Math.max(0.00002, root.degPerPixel * 0.5),
                                            Math.max(0.00002, root.degPerPixel * 0.35))
@@ -201,12 +196,9 @@ Item {
     property vector4d divisionInk: Qt.vector4d(root.divisionColor.r, root.divisionColor.g,
                                                root.divisionColor.b, root.divisionStrength)
 
-    // The fine geography tile: x = weight, y/z = its south-west corner, w = span;
-    // then the municipal half width in texels, and whether the tile carries any.
+    // The fine geography tile: x = weight, y/z = its south-west corner, w = span.
     property vector4d geo: Qt.vector4d(root.geoTilePath !== "" ? 1 : 0,
                                        root.geoLon0, root.geoLat0, root.geoSpan)
-    property vector4d geo2: Qt.vector4d(root.geoMuniTexels, 0,
-                                        root.geoMunicipal ? 1 : 0, 0)
 
     property variant basemap: mapImage
     property variant terrain: terrainImage
@@ -232,7 +224,7 @@ Item {
 
   // The distance field of the first-level boundaries, baked by
   // tools/build-divisions.py. (The city footprint that used to sit beside it was
-  // a blurred area at close range; the municipal outline replaces it.)
+  // a blurred area at close range and was removed on 2026-11-30.)
   Image {
     id: statesImage
     source: "assets/divisions-states.png"

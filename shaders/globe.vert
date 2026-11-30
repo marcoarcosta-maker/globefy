@@ -40,11 +40,10 @@ layout(std140, binding = 0) uniform buf {
     vec4 division;         // x = state fade, y = retired (was the urban footprint), z/w = half width
     vec4 division2;        // x/y = the field's range in degrees, z = antialias width
     vec4 divisionInk;      // rgb = ink, a = strength for states
-    // Fine geography tile (2026-11-30): the coast and the municipal lines cut
-    // from the source vectors, in the fragment's own degrees. x = weight, y/z =
-    // the tile's south-west corner, w = its span.
+    // Fine geography tile (2026-11-30): the coast cut from the source vectors,
+    // in the fragment's own degrees. x = weight, y/z = the tile's south-west
+    // corner, w = its span.
     vec4 geo;
-    vec4 geo2;             // x = municipal half width in texels, z = the tile has any
 } ubuf;
 
 void main()

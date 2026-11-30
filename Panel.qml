@@ -672,43 +672,53 @@ Panel {
   // the gradient. Below GEO_ABOVE_KM the helper cuts a tile from the source
   // vectors for the ground being shown; above it the base map still answers.
   readonly property real geoAboveKm: 600
-  property bool geoBuilding: false
+  // Wanted but not yet on hand: the request is repeated, because the first one
+  // can arrive before the helper exists and a build answers "building" first.
+  // Bounded, so a source that cannot be cut does not become a request every
+  // second and a half for the life of the session.
+  readonly property bool geoWanted: root.opened && view.visibleKm <= root.geoAboveKm
+  property int geoAttempts: 0
 
   function requestGeoTile() {
     if (!root.opened || !reader.running) return
     if (view.visibleKm > root.geoAboveKm) {
       if (view.globe.geoTilePath !== "") view.globe.geoTilePath = ""
+      geoAttempts = 0
       return
     }
     reader.write("geotile " + view.centerLat.toFixed(4) + " " + view.centerLon.toFixed(4) + "\n")
   }
 
   function applyGeoTile(r) {
-    if (r.building === true) { geoBuilding = true; return }
-    geoBuilding = false
+    if (r.building === true) return          // the retry timer asks again
     if (r.ok !== true) return
     var g = view.globe
     g.geoLat0 = r.lat0
     g.geoLon0 = r.lon0
     g.geoSpan = r.span
-    g.geoSize = r.size || 2048
-    g.geoMunicipal = r.municipal === true
     g.geoTilePath = r.path
   }
 
   Timer {
     id: stationSettle
     interval: 250
-    onTriggered: { root.requestStations(); root.placeLabels(); root.requestLabels(); root.requestGeoTile() }
+    onTriggered: {
+      root.geoAttempts = 0                   // a new camera position, a new try
+      root.requestStations()
+      root.placeLabels()
+      root.requestLabels()
+      root.requestGeoTile()
+    }
   }
 
-  // While the helper is cutting a tile, ask again: the first answer to a hole
-  // says "building" and the build itself runs outside the request path.
+  // Ask again while the tile is wanted and missing: six tries over nine
+  // seconds, which covers a helper that has not started yet and a build that
+  // says "building" first.
   Timer {
     interval: 1500
-    running: root.geoBuilding
+    running: root.geoWanted && view.globe.geoTilePath === "" && root.geoAttempts < 6
     repeat: true
-    onTriggered: root.requestGeoTile()
+    onTriggered: { root.geoAttempts++; root.requestGeoTile() }
   }
 
   Timer {

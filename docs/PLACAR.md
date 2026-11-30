@@ -956,7 +956,9 @@ shore is drawn once, by the mask.
 
 The urban footprint was removed with it: `divisions-urban.png` (0.13 MB), its
 image, its sampler and its shader branch are gone, and `division.y` is a retired
-slot so the uniform block does not shift.
+slot so the uniform block does not shift. **The municipal line that replaced it
+was itself removed a few hours later** — see the next entry, which supersedes
+the last sentence of this one.
 
 **Verified on screen**, same camera before and after: 150 km over Macaé — before,
 a 53-px gradient and a grey smear over the ocean; after, a thin coast line,
@@ -978,6 +980,55 @@ above 50° latitude where a degree of longitude is shorter.
 must keep the camera inside it — above 600 km it does, by not asking. A view
 wider than one tile at close zoom would need four textures and a seam policy;
 that is a different piece of work.
+
+## The municipal line, removed the same evening (2026-11-30)
+
+The owner looked at the municipal mesh on screen and asked for it to go: *"não
+gostei do aspecto das divisas municipais… isso vai desonerar o projeto e não
+trará tanto prejuízo para a experiência final"*. The judgement is his and the
+argument holds: the layer cost 208 MB of IBGE data (5 MB per state), a licence
+to attribute, and a drawing dense at every scale where it appeared — for a limit
+the map already implies through the state boundaries, the city names and their
+discs.
+
+What went with it:
+
+| Removed | Where it had been |
+|---|---|
+| the municipal distance field (G) | `tools/build-geo-tile.py`: `municipal_sources()`, `distance_field()`, the shore subtraction, the sidecar |
+| the sidecar and its flag | `bin/globefy-serve`: `geoTileInfo`, `geoSidecar`, `municipal`/`size` in the reply |
+| the drawing and its uniforms | `shaders/globe.frag`, `globe.vert`: the block, `geo2`, the ink mix |
+| three properties and one vec4 | `Globe.qml`, `Panel.qml`: `geoSize`, `geoMunicipal`, `geoMuniTexels`, `geo2` |
+| three tests | two in `tests/test_geotile.py`, one in `tests/serve.test.mjs` |
+| the IBGE reference | `NOTICE.md`, and the install command in `README.md` and S7 |
+
+What stayed: **the place names and the discs** — the owner's explicit request —
+and the coast, which was the defect the tile exists for. The tile is now a
+single channel: 189 KB → **17 KB**, and 0.46 s to cut (see below).
+
+Nothing replaced the municipal line. The base map draws states and nothing below
+them, and the README says so rather than leaving the gap to be discovered.
+
+**The removal exposed a worse defect underneath.** Rebuilding a tile from the
+running app answered `failed: ModuleNotFoundError: No module named 'numpy'` — in
+the journal, not in any test. The builder imported numpy and Pillow, like the
+other asset builders, but unlike them it is spawned by the panel's helper at
+request time, and the shell's `PATH` finds `/usr/bin/python3`, which here has
+neither. Every test passed because the tests ran it with an interpreter that
+had both. The lesson is the shape of the bug: a tool that runs inside the app
+must run under the interpreter the app will find.
+
+The builder is now standard library only — an active-edge scanline into a
+`bytearray`, a 2×2 average for the antialiasing, and a grayscale PNG written
+with `zlib` in thirty lines. Measured on the bare system interpreter: **0.46 s**
+for an 8° tile, 17 KB.
+
+Verified: the cached tiles were wiped and the IBGE files removed from
+`~/.cache/globefy/ibge/`; the tile is then cut by the running shell, with
+`/usr/bin/python3` (no numpy, no Pillow — checked), and on screen at 150 km over
+Macaé the coastline is the same sharp line as before, the municipal mesh is
+gone, and every city name and disc is where it was. Tests: 96 (43 feeder, 12
+assets and tiles, 41 node), green on Python 3.14 and 3.12; CI green on GitHub.
 
 ## Globefy targets
 

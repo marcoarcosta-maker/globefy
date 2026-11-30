@@ -36,11 +36,6 @@ reference it came from and at what resolution.
   `assets/divisions-states.png` by `tools/build-divisions.py`; and the 10m land
   polygons (`ne_10m_land`), from which the fine geography tiles cut the shoreline
   at close zoom (`tools/build-geo-tile.py`, S7).
-- **IBGE — malhas territoriais** — <https://www.ibge.gov.br/geociencias/organizacao-do-territorio/malhas-territoriais.html>
-  — free, official Brazilian data — the municipal mesh
-  (`*_Municipios_*.zip`) that gives the fine geography tiles their municipal
-  boundaries. The mesh is **not** redistributed here: the owner places it in
-  `~/.cache/globefy/ibge/` and the tiles are cut locally.
 - **NASA Black Marble** (night lights, planned) — NASA Earth Observatory —
   public domain.
 

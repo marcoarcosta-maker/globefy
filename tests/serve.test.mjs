@@ -295,7 +295,7 @@ test("the cache keeps 400 tiles and evicts the least recently used", async () =>
 // ---- fine geography tiles (2026-11-30) -----------------------------------
 
 // A builder that writes the two files the helper looks for, and logs its calls.
-function geoStub(tmp, { municipal = true } = {}) {
+function geoStub(tmp) {
   const log = join(tmp, "geo-builds.log");
   const script = join(tmp, "stub-geo.mjs");
   const body = `#!/usr/bin/env node
@@ -311,8 +311,7 @@ const dir = join(process.env.XDG_CACHE_HOME, "globefy", "geotiles");
 mkdirSync(dir, { recursive: true });
 const base = join(dir, "g_" + lat0 + "_" + lon0 + "_s" + span);
 writeFileSync(base + ".png", Buffer.from([0, 0, 0]));
-writeFileSync(base + ".json", JSON.stringify({ lat0, lon0, span, size: 2048, municipal: ${municipal} }));
-process.stdout.write(JSON.stringify({ ok: true, path: base + ".png", lat0, lon0, span, size: 2048, municipal: ${municipal} }) + "\\n");
+process.stdout.write(JSON.stringify({ ok: true, path: base + ".png", lat0, lon0, span, size: 2048 }) + "\\n");
 `;
   writeFileSync(script, body);
   chmodSync(script, 0o755);
@@ -321,7 +320,7 @@ process.stdout.write(JSON.stringify({ ok: true, path: base + ".png", lat0, lon0,
 
 test("a fine geography tile is cut once, then answered from the file", async () => {
   const tmp = mkdtempSync(join(tmpdir(), "globefy-serve-"));
-  const stub = geoStub(tmp, { municipal: true });
+  const stub = geoStub(tmp);
   const s = startServe({ XDG_CACHE_HOME: tmp, GLOBEFY_GEOTILE_CMD: stub.script });
   try {
     const first = await s.answer("geotile -22.4 -41.8");
@@ -334,20 +333,7 @@ test("a fine geography tile is cut once, then answered from the file", async () 
     assert.equal(second.ok, true);
     assert.equal(second.path, file);
     assert.deepEqual([second.lat0, second.lon0, second.span], [-24, -48, 8]);
-    assert.equal(second.municipal, true, "the flag comes from the sidecar, not from the request");
     assert.equal(readFileSync(stub.log, "utf8").trim().split("\n").length, 1, "cut exactly once");
-  } finally { await s.stop(); }
-});
-
-test("a tile without a municipal source says so instead of inventing lines", async () => {
-  const tmp = mkdtempSync(join(tmpdir(), "globefy-serve-"));
-  const stub = geoStub(tmp, { municipal: false });
-  const s = startServe({ XDG_CACHE_HOME: tmp, GLOBEFY_GEOTILE_CMD: stub.script });
-  try {
-    await s.answer("geotile -22.4 -41.8");
-    assert.ok(await until(() => existsSync(join(tmp, "globefy", "geotiles", "g_-24_-48_s8.png"))));
-    const reply = await s.answer("geotile -22.4 -41.8");
-    assert.equal(reply.municipal, false);
   } finally { await s.stop(); }
 });
 

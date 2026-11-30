@@ -24,7 +24,6 @@ a **distance field**, not a drawing:
 | Layer | Appears from | Reads as |
 |---|---|---|
 | first-level divisions (states, provinces) | fades in between 5 943 and 2 564 km | a thin light line, `rgba(207,216,221)`, strength 0.42 |
-| municipal boundaries | below 600 km, from the fine geography tile (S7) | the same ink, a little quieter |
 
 Above 5 943 km the state lines do not appear: at the whole-Earth view they are
 noise, the same rule the place names follow (S5). The two numbers are the old
@@ -33,20 +32,24 @@ the one it was tuned against.
 
 **The urban footprint was removed on 2026-11-30.** It was `ne_10m_urban_areas`
 at 4.9 km per texel — a built-up *area*, not a limit — and at close range it was
-a grey smear that covered the sea as readily as the town. The owner asked for
-the municipal outline, which needs the source vectors and therefore the tile of
-S7. `divisions-urban.png` and its uniform slot are gone; `assets/` is 0.13 MB
-lighter.
+a grey smear that covered the sea as readily as the town. `divisions-urban.png`
+and its image are gone; `assets/` is 0.13 MB lighter, and the uniform slot it
+used (`division.y`) stays empty so the block does not shift.
+
+A **municipal** outline took its place for part of that day, cut per region from
+the IBGE mesh; the owner removed it the same evening — too much data, too dense
+a drawing, for a limit the cities already imply. The field is therefore no
+administrative one: states are the only boundaries this project draws.
 
 ## 3. Why a global field cannot carry municipal lines
 
 A one-pixel outline is 0.008° at 700 km, and one texel of this field is 0.044° —
 five times coarser. The shader answers "on the line" across a whole texel and the
 outline comes out as a chain of blocks; that is why the city layer here was an
-area. A **municipal** line is finer still and there are five and a half thousand
-of them in Brazil alone, so it cannot live in one 8192-wide raster either: it is
-cut per region, on demand, at 0.435 km per texel — the tile of S7. The old
-footprint is gone (see §2).
+area, and why it was removed rather than sharpened (see §2). A municipal line
+would be finer still — five and a half thousand of them in Brazil alone — and
+lived, for part of one day, in the per-region tile of S7, at 0.435 km per texel.
+The owner took it out; this file now draws states and nothing below them.
 
 ## 4. Files
 

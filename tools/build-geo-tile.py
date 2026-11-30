@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""build-geo-tile: one degree-block of fine geography, cut on demand.
+"""build-geo-tile: one degree-block of the coastline, cut on demand.
 
     tools/build-geo-tile.py <lat> <lon> [--out DIR] [--size 2048] [--span 8]
 
@@ -10,27 +10,29 @@ becomes a 53-pixel gradient, and a town 1.5 km from the beach (Macae) lands
 inside it. The truth at that scale has to come from the source vectors, cut for
 the ground being looked at: that is what this builds.
 
-Channels of the PNG (RGB, no alpha):
-  R  land mask, 0 sea / 255 land, drawn at 2x and downsampled so the shader can
-     threshold it into a sub-texel edge
-  G  distance to the nearest municipal boundary, in texels, capped at MAXD,
-     v = d / MAXD * 255 — the same field S6 uses for states, so the line is one
-     screen pixel at every zoom
-  B  reserved (0)
+STANDARD LIBRARY ONLY, on purpose: the panel's helper spawns this at request
+time, and the shell's PATH finds the system python, which has no numpy and no
+Pillow. A first version imported both and failed in the running shell while
+passing every test — the tests ran it with an interpreter that had them. Rows
+are filled by an active-edge scanline into a bytearray, which is C-speed, and
+the PNG is written here in thirty lines.
 
-Sources, both read as polygons and never distributed with the project:
-  ~/.cache/globefy/naturalearth/ne_10m_land.*         Natural Earth 10m land
-  ~/.cache/globefy/ibge/*_Municipios_*.zip|.shp|.json IBGE municipal mesh
-The municipal source is optional: without it the tile carries only the coast,
-and says so in its reply.
+Output: a grayscale PNG (the shader reads R = the land mask; G and B mirror it,
+which costs nothing and keeps the file simple).
+  R  255 land, 0 sea, antialiased by drawing at 2x and averaging
+     — the shader thresholds it, so the coast keeps sub-texel precision and one
+     pixel of width at any magnification
+
+Source, read as polygons and never distributed with the project:
+  ~/.cache/globefy/naturalearth/ne_10m_land.*     Natural Earth 10m land
+It is fetched once, on first use, into the cache.
 
 Prints ONE line of JSON on stdout and exits 0, like the feeders:
   {"ok": true, "path": "...", "lat0": -24, "lon0": -48, "span": 8,
-   "size": 2048, "coastal": true, "municipal": false, "ms": 412}
+   "size": 2048, "ms": 412}
 """
 
 import argparse
-import glob
 import json
 import math
 import os
@@ -39,15 +41,11 @@ import sys
 import time
 import urllib.request
 import zipfile
+import zlib
 
-import numpy as np
-from PIL import Image, ImageDraw
-
-Image.MAX_IMAGE_PIXELS = None
-
-MAXD = 16.0                      # texels of useful distance for the municipal field
 NE_URL = "https://naciscdn.org/naturalearth/10m/physical/ne_10m_land.zip"
 NE_NAME = "ne_10m_land"
+SUPERSAMPLE = 2
 
 
 class BadInput(Exception):
@@ -117,11 +115,6 @@ def read_geojson_rings(path):
             for poly in coords:
                 for ring in poly:
                     yield ring
-        elif kind == "LineString":
-            yield coords
-        elif kind == "MultiLineString":
-            for line in coords:
-                yield line
 
     for f in feats:
         for ring in rings(f.get("geometry") if "geometry" in f else f):
@@ -130,7 +123,6 @@ def read_geojson_rings(path):
 
 
 def read_source(path):
-    """Rings from a .shp or a .geojson, whichever the path is."""
     if path.endswith(".shp"):
         return list(read_shp_rings(path))
     if path.endswith(".json") or path.endswith(".geojson"):
@@ -157,39 +149,10 @@ def land_source():
     return shp
 
 
-def municipal_sources():
-    """Every IBGE mesh in the cache, full country first. Missing is not an error."""
-    d = os.path.join(cache_dir(), "ibge")
-    found = []
-    for pattern in ("*_Municipios_*.shp", "*_Municipios_*.json", "*Municipios*.geojson"):
-        found.extend(glob.glob(os.path.join(d, pattern)))
-    for zpath in sorted(glob.glob(os.path.join(d, "*.zip"))):
-        unpacked = os.path.join(d, os.path.basename(zpath)[:-4] + ".shp")
-        if not os.path.isfile(unpacked):
-            try:
-                with zipfile.ZipFile(zpath) as z:
-                    for member in z.namelist():
-                        if member.endswith(".shp"):
-                            with z.open(member) as src, open(unpacked, "wb") as dst:
-                                dst.write(src.read())
-            except zipfile.BadZipFile:
-                continue
-        if os.path.isfile(unpacked):
-            found.append(unpacked)
-    # the national mesh is the largest file; it wins when both are present
-    return sorted(set(found), key=lambda p: -os.path.getsize(p))
-
-
 # ---- geometry -------------------------------------------------------------
 
 def tile_frame(lat0, lon0, span):
-    """The tile's box, and a shift that puts every ring into it.
-
-    A tile that crosses the antimeridian has polygons on both sides of it, and a
-    ring whose longitude runs 179..-179 is a two-degree step; both are handled by
-    moving the ring by multiples of 360 until its bbox meets the tile.
-    """
-    # lat0/lon0 is the tile's SOUTH-WEST corner, the one in the file name.
+    """The tile's box. lat0/lon0 is its SOUTH-WEST corner, the one in the name."""
     return {"lat0": lat0, "lon0": lon0, "span": span,
             "lat1": lat0 + span, "lon1": lon0 + span}
 
@@ -199,6 +162,9 @@ def ring_in_tile(ring, frame):
     lats = [p[1] for p in ring]
     lo0, lo1 = frame["lon0"], frame["lon1"]
     la0, la1 = frame["lat0"], frame["lat1"]
+    # A tile that crosses the antimeridian has polygons on both sides of it, and
+    # a ring whose longitude runs 179..-179 is a two-degree step: move the ring
+    # by multiples of 360 until its bbox meets the tile.
     for shift in (0.0, 360.0, -360.0, 720.0, -720.0):
         if max(lons) + shift < lo0 or min(lons) + shift > lo1:
             continue
@@ -208,125 +174,147 @@ def ring_in_tile(ring, frame):
     return None
 
 
-def to_pixels(ring, frame, size, pad):
-    """(lon, lat) -> (x, y) in the padded raster."""
+def to_pixels(ring, frame, size, pad, ss):
+    """(lon, lat) -> (x, y) in the supersampled, padded raster."""
     span = frame["span"]
+    scale = size * ss
     out = []
     for lon, lat in ring:
-        x = (lon - frame["lon0"]) / span * size + pad
-        y = (frame["lat1"] - lat) / span * size + pad
+        x = (lon - frame["lon0"]) / span * scale + pad * ss
+        y = (frame["lat1"] - lat) / span * scale + pad * ss
         out.append((x, y))
     return out
 
 
-def distance_field(mask, maxd=MAXD):
-    """Texel distance to the nearest set pixel, capped, as uint8.
+def fill_even_odd(rings, width, height):
+    """Scanline fill with an active edge table. Returns rows of 0/255 bytes."""
+    rows = [bytearray(width) for _ in range(height)]
+    edges = []                     # (ymin, ymax, x_at_ymin, dx/dy)
+    for pts in rings:
+        n = len(pts)
+        for i in range(n):
+            x0, y0 = pts[i]
+            x1, y1 = pts[(i + 1) % n]
+            if y0 == y1:
+                continue
+            if y0 < y1:
+                ymin, ymax, xm, dy = y0, y1, x0, y1 - y0
+                dx = (x1 - x0) / dy
+            else:
+                ymin, ymax, xm, dy = y1, y0, x1, y0 - y1
+                dx = (x0 - x1) / dy
+            if ymax < 0 or ymin > height:
+                continue
+            edges.append((ymin, ymax, xm, dx, ymin))
+    # bucket the edges by the row they start on, so each row only looks at the
+    # edges that can cross it (a full tile against a global edge list is minutes)
+    starts = {}
+    for e in edges:
+        y0 = int(math.floor(e[0]))
+        starts.setdefault(max(0, y0), []).append(e)
+    active = []
+    for y in range(height):
+        for e in starts.get(y, ()):
+            active.append(e)
+        yc = y + 0.5
+        xs = []
+        keep = []
+        for ymin, ymax, xm, dx, _y0 in active:
+            if ymax < yc:
+                continue                      # finished
+            keep.append((ymin, ymax, xm, dx, _y0))
+            xs.append(xm + (yc - ymin) * dx)
+        active = keep
+        if len(xs) < 2:
+            continue
+        xs.sort()
+        row = rows[y]
+        for i in range(0, len(xs) - 1, 2):
+            a = int(math.floor(xs[i] + 0.5))
+            b = int(math.floor(xs[i + 1] + 0.5))
+            if b <= 0 or a >= width:
+                continue
+            a = 0 if a < 0 else a
+            b = width if b > width else b
+            if b > a:
+                row[a:b] = b"\xff" * (b - a)
+    return rows
 
-    Eight-neighbour relaxation with honest costs (1 for a side, sqrt(2) for a
-    diagonal) — the same method, and the same reason, as build-divisions.py.
+
+def downsample(rows, width, height, factor):
+    """Average factor x factor blocks; rows that are uniform cost nothing.
+
+    Most rows of a land tile are all sea or all land, so the per-pixel work is
+    confined to the few hundred rows the coastline crosses.
     """
-    big = float(maxd + 1)
-    d = np.where(mask, 0.0, big).astype(np.float32)
-    h, w = d.shape
-    root2 = math.sqrt(2.0)
-
-    def shifted(dy, dx, cost):
-        out = np.roll(np.roll(d, dy, axis=0), dx, axis=1)
-        if dy > 0:
-            out[:dy, :] = big
-        elif dy < 0:
-            out[dy:, :] = big
-        if dx > 0:
-            out[:, :dx] = big
-        elif dx < 0:
-            out[:, dx:] = big
-        return out + cost
-
-    neighbours = [(-1, 0, 1.0), (1, 0, 1.0), (0, -1, 1.0), (0, 1, 1.0),
-                  (-1, -1, root2), (-1, 1, root2), (1, -1, root2), (1, 1, root2)]
-    for _ in range(int(maxd) + 1):
-        best = d
-        for dy, dx, cost in neighbours:
-            best = np.minimum(best, shifted(dy, dx, cost))
-        d = best
-    d = np.clip(d, 0.0, maxd)
-    return (d / maxd * 255.0).round().astype(np.uint8)
+    out_w = width // factor
+    out = []
+    full = b"\x00" * out_w
+    for y in range(0, height, factor):
+        block = [rows[y + k] for k in range(factor)]
+        if all(r.count(255) == 0 for r in block):
+            out.append(full)
+            continue
+        if all(r.count(0) == 0 for r in block):
+            out.append(b"\xff" * out_w)
+            continue
+        acc = [0] * out_w
+        for r in block:
+            for x in range(out_w):
+                acc[x] += r[x * factor] + r[x * factor + 1]
+        total = factor * factor
+        out.append(bytes(v // total for v in acc))
+    return out
 
 
-def build(frame, size, out_dir, land_path, muni_paths):
+def write_gray_png(path, width, height, rows):
+    """A grayscale 8-bit PNG: one filter byte per row, one zlib stream."""
+    raw = bytearray()
+    for row in rows:
+        raw.append(0)                 # filter: none
+        raw.extend(row)
+
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)   # 8-bit grey
+    with open(path, "wb") as fh:
+        fh.write(b"\x89PNG\r\n\x1a\n")
+        fh.write(chunk(b"IHDR", ihdr))
+        fh.write(chunk(b"IDAT", zlib.compress(bytes(raw), 6)))
+        fh.write(chunk(b"IEND", b""))
+
+
+def build(frame, size, out_dir, land_path):
     started = time.time()
-    pad = int(MAXD) + 2
-    full = size + 2 * pad
+    pad = 2
+    ss = SUPERSAMPLE
+    width = (size + 2 * pad) * ss
 
-    # --- land: drawn at 2x and downsampled, so the mask carries sub-texel edges
-    supersample = 2
-    big = full * supersample
-    canvas = Image.new("L", (big, big), 0)
-    draw = ImageDraw.Draw(canvas)
-    used_land = False
+    rings = []
     for ring in read_source(land_path):
         clipped = ring_in_tile(ring, frame)
         if clipped is None:
             continue
-        pts = [(x * supersample, y * supersample)
-               for x, y in to_pixels(clipped, frame, size, pad)]
-        if len(pts) >= 3:
-            draw.polygon(pts, fill=255)
-            used_land = True
-    # A tile wholly at sea is not an error: no polygon was drawn, so the mask
-    # comes out all sea — which is true — and the shader paints the same water
-    # the base map does. A missing source has already failed above.
-    land = np.asarray(canvas.resize((full, full), Image.Resampling.LANCZOS)).astype(np.uint8)
+        rings.append(to_pixels(clipped, frame, size, pad, ss))
 
-    # --- municipalities: one-texel outline, then the distance to it
-    municipal = False
-    muni_field = np.zeros((full, full), dtype=np.uint8)
-    if muni_paths:
-        outlines = Image.new("L", (full, full), 0)
-        pen = ImageDraw.Draw(outlines)
-        for path in muni_paths:
-            for ring in read_source(path):
-                clipped = ring_in_tile(ring, frame)
-                if clipped is None:
-                    continue
-                pts = to_pixels(clipped, frame, size, pad)
-                if len(pts) >= 3:
-                    pen.line(pts + [pts[0]], fill=255, width=1)
-                    municipal = True
-            if municipal:
-                break      # the first source that covers this tile is enough
-        if municipal:
-            outline = np.asarray(outlines).astype(bool)
-            # A municipal ring runs along the coast as well as along its
-            # neighbours, so the field would draw the shoreline in the boundary
-            # ink. The shore is drawn by the land mask; the municipal line is
-            # for what separates one municipality from another.
-            shore = (land > 30) & (land < 225)
-            for _ in range(2):
-                shore = (shore | np.roll(shore, 1, 0) | np.roll(shore, -1, 0)
-                         | np.roll(shore, 1, 1) | np.roll(shore, -1, 1))
-            outline &= ~shore
-            muni_field = distance_field(outline)
+    # A tile wholly at sea is not an error: no ring intersects, the raster comes
+    # out empty and the shader paints the same water the base map does.
+    raster = fill_even_odd(rings, width, width)
+    rows = downsample(raster, width, width, ss)
 
-    # --- crop the padding away and write
-    land_c = land[pad:pad + size, pad:pad + size]
-    muni_c = muni_field[pad:pad + size, pad:pad + size]
-    rgb = np.dstack([land_c, muni_c, np.zeros_like(land_c)])
+    # crop the padding away
+    keep = rows[pad:pad + size]
+    keep = [r[pad:pad + size] for r in keep]
+
     os.makedirs(out_dir, exist_ok=True)
     name = "g_%d_%d_s%d.png" % (int(frame["lat0"]), int(frame["lon0"]), int(frame["span"]))
     path = os.path.join(out_dir, name)
     tmp = path + ".tmp"
-    Image.fromarray(rgb, "RGB").save(tmp, format="PNG", optimize=True)
+    write_gray_png(tmp, size, size, keep)
     os.replace(tmp, path)
-    # A sidecar, because the caller meets the file again in a later session and
-    # must still know whether this tile carries municipal lines.
-    side = path[:-4] + ".json"
-    with open(side, "w", encoding="utf-8") as fh:
-        json.dump({"lat0": int(frame["lat0"]), "lon0": int(frame["lon0"]),
-                   "span": int(frame["span"]), "size": int(size),
-                   "municipal": bool(municipal)}, fh)
-    return {"path": path, "coastal": True, "municipal": municipal,
-            "ms": int((time.time() - started) * 1000)}
+    return {"path": path, "ms": int((time.time() - started) * 1000)}
 
 
 def main(argv=None):
@@ -337,7 +325,6 @@ def main(argv=None):
     ap.add_argument("--size", type=int, default=2048)
     ap.add_argument("--span", type=int, default=8)
     ap.add_argument("--land", default=None, help="override the land source (shp/geojson)")
-    ap.add_argument("--muni", default=None, help="override the municipal source")
     args = ap.parse_args(argv)
 
     try:
@@ -356,18 +343,14 @@ def main(argv=None):
         out_dir = args.out or os.path.join(cache_dir(), "geotiles")
 
         land_path = args.land or land_source()
-        if args.muni:
-            muni_paths = [args.muni]
-        else:
-            muni_paths = municipal_sources()
-        result = build(frame, args.size, out_dir, land_path, muni_paths)
+        result = build(frame, args.size, out_dir, land_path)
         emit(True, lat0=lat0, lon0=lon0, span=span, size=args.size, **result)
         return 0
     except BadInput as exc:
         emit(False, error=str(exc))
         return 2
     except Exception as exc:
-        emit(False, error="internal error: %s" % str(exc)[:160])
+        emit(False, error="internal error: %s: %s" % (type(exc).__name__, str(exc)[:120]))
         return 2
 
 

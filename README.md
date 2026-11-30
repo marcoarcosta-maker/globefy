@@ -25,10 +25,10 @@ only while it is shown.
   the scale where it is useful: the country from the whole-Earth view in, the state
   once a region fills the card, the city after that — in that order.
 - **Boundaries.** State lines, drawn from a distance field so the stroke stays one
-  screen pixel at any zoom. Below 600 km the map adds the **municipal** lines of
-  Brazil and a shoreline cut from Natural Earth's 10 m land — the fine geography
-  tile of `docs/specs/S7-fine-geography.md`, cut on demand so a town on the beach
-  stays on land (`macaé` was the case that asked for it).
+  screen pixel at any zoom. Below 600 km the map takes its coastline from Natural
+  Earth's 10 m land instead of the base map — the fine geography tile of
+  `docs/specs/S7-fine-geography.md`, cut on demand so a town on the beach stays
+  on land (`macaé` was the case that asked for it).
 - **Search.** Type a station, a country or a city: "curitiba" answers with the
   stations nearest Curitiba, with their distance.
 - **Click the globe.** Anywhere on the sphere becomes the nearest station, which
@@ -117,14 +117,11 @@ Stated here so the limits are known rather than discovered:
   down at the cost of 134 MB of memory; it was not built. Municipal lines do not
   come from that field: they come from the fine tile (S7), which is cut per
   region at 0.435 km per texel.
-- **Municipal lines are Brazilian.** They exist where the IBGE mesh is installed
-  and nowhere else: the mesh is official, free and not redistributed here. Place
-  it once and the lines appear — the shore is fixed everywhere regardless:
-
-  ```bash
-  curl -o ~/.cache/globefy/ibge/BR_Municipios_2024.zip \
-    https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territoriais/malhas_municipais/municipio_2024/Brasil/BR_Municipios_2024.zip
-  ```
+- **No municipal boundaries.** The map draws states and nothing below them:
+  municipalities are named through their cities and their discs, not through
+  their borders. A municipal layer was built and removed on 2026-11-30 — it
+  wanted 208 MB of IBGE data and drew a busy mesh for a limit the cities already
+  imply (`docs/specs/S7-fine-geography.md`, §4).
 - **Memory.** The helper holds the station catalogue, the place index and the
   regions: measured 96 MB resident, above the 40 MiB per-layer figure the project
   set itself. Declared, not hidden.

@@ -28,8 +28,8 @@ tools/build-basemap.py     Natural Earth → basemap.png (land, ice, borders) (E
 tools/dem-tile.py          1' tiles cut from the local ETOPO1 source (E4)
 tools/build-gazetteer.py   GeoNames cities15000 -> assets/gazetteer.bin (E8)
 tools/build-divisions.py   Natural Earth -> the boundary distance fields (S6)
-tools/build-geo-tile.py    one degree block of fine geography: coast + municipal
-                           lines, cut from vectors on demand (S7)
+tools/build-geo-tile.py    one degree block of fine geography: the coastline,
+                           cut from vectors on demand (S7)
 player/globefy-player  mpv + MPRIS daemon                        (E9)
 assets/                basemap.png, terrain.png, dem025.bin, gazetteer.bin,
                        regions.json, divisions-states.png

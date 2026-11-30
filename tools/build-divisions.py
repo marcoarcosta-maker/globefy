@@ -15,8 +15,9 @@ NOTICE.md all the same):
 
 The built-up footprint of cities (`ne_10m_urban_areas`) was drawn here until
 2026-11-30: at 4.9 km per texel it was a grey smear at close range, covering the
-sea as readily as the town, and the owner asked for the municipal outline
-instead. That outline comes from the fine geography tiles, not from this file.
+sea as readily as the town. It was removed, and nothing below the state boundary
+is drawn any more — a municipal layer existed for a few hours and the owner took
+it out (docs/specs/S7, §4).
 
 For each source, in equirectangular projection at W x H:
   1. rasterise every polyline / polygon ring at one texel wide
