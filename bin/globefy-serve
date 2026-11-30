@@ -312,14 +312,20 @@ function labelList(cLat, cLon, km, limit) {
   // The progression the owner asked for: country, then states, then cities.
   // Before this, states only entered below 3 000 km while cities entered below
   // 9 000 — so the screen named capitals where it should have named states.
+  //
+  // The four band edges are the images of the widths that were tuned on screen
+  // (9 000, 4 000, 1 500 and 700 in the old linear scale) under the camera's
+  // own law, km' = 2R·asin(km/20015): each one puts the same ground across the
+  // card as before, so the screen names the same places at the same zooms.
+  const WIDE = 5942.7, REGION = 2563.8, CLOSE = 955.8, CITY = 445.7;
   const want = {
     country: true,
-    state: km < 9000,
-    city: km < 4000
+    state: km < WIDE,
+    city: km < REGION
   };
-  const minPop = km >= 9000 ? Infinity : km >= 4000 ? Infinity
-               : km >= 1500 ? 2000000 : km >= 700 ? 300000 : 20000;
-  const maxStates = km >= 9000 ? 34 : 48;
+  const minPop = km >= WIDE ? Infinity : km >= REGION ? Infinity
+               : km >= CLOSE ? 2000000 : km >= CITY ? 300000 : 20000;
+  const maxStates = km >= WIDE ? 34 : 48;
   const pop = regionPopulation();
 
   const countries = [], states = [], cities = [];
@@ -353,7 +359,7 @@ function labelList(cLat, cLon, km, limit) {
   cities.sort((a, b) => b.size - a.size);
   const out = [];
   // At global zoom a country per 2 degrees is a wall of text: keep the weighty.
-  const capCountry = km >= 9000 ? 42 : 60;
+  const capCountry = km >= WIDE ? 42 : 60;
   for (let i = 0; i < countries.length && i < capCountry; i++) out.push(countries[i]);
   for (let i = 0; i < states.length && i < maxStates; i++) out.push(states[i]);
   for (const c3 of cities) out.push(c3);

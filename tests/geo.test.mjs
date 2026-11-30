@@ -117,20 +117,48 @@ test("a box is kept only when it lies wholly inside the card", () => {
   assert.equal(G.boxFits(860, 860, 760, 10, 100, 16), true, "flush with the edge");
 });
 
+test("the kilometres name the arc across the disc, at every zoom", () => {
+  // One law: the disc's rim is the cap the camera names, so a point half that
+  // arc from the centre projects exactly on the disc's radius.
+  const side = 860, cap = side * 0.47;
+  for (const km of [20015, 12000, 6000, 3000, 900, 400, 150]) {
+    const r = G.discRadiusPx(km, side);
+    const p = G.project(0, (km / 2) / 111.195, side, side, 0, 0, r);
+    near(p.x - side / 2, cap, 0.01);
+  }
+});
+
+test("one degree at the centre is one degPerPixel, from the same radius", () => {
+  const side = 860;
+  for (const km of [20015, 3000, 400]) {
+    const r = G.discRadiusPx(km, side);
+    const p = G.project(0, 1, side, side, 0, 0, r);
+    near((p.x - side / 2) * G.degPerPixel(r), 1, 0.001);
+  }
+  // The shader draws a division line as `degPerPixel * 0.5` degrees wide; at the
+  // centre that must be half a pixel, which is what "1 px + antialias" claims.
+  const r = G.discRadiusPx(400, side);
+  near(0.5 * G.degPerPixel(r) * (Math.PI / 180) * r, 0.5, 1e-9);
+});
+
+test("the zoom stops at the whole Earth", () => {
+  const side = 860, cap = side * 0.47;
+  near(G.discRadiusPx(20015, side), cap, 1e-6);
+  assert.ok(Math.abs(G.discRadiusPx(40000, side) - cap) < 1e-9, "nothing beyond a hemisphere");
+  assert.ok(G.discRadiusPx(4000, side) > G.discRadiusPx(8000, side), "closer is bigger");
+});
+
 test("zoomed in, the sphere outgrows the card and a name stops fitting", () => {
-  // The panel's own radius: half the card at the whole-Earth view, growing as
-  // visibleKm shrinks (Globe.qml: radiusPx = half * 20015 / visibleKm).
   const W = 860, H = 860, half = W / 2;
-  const radius = (km) => half * (20015 / km);
 
   // World view: 60 degrees from the centre is comfortably inside the card.
-  const wide = G.project(60, 0, W, H, 0, 0, radius(20015));
+  const wide = G.project(60, 0, W, H, 0, 0, G.discRadiusPx(20015, W));
   assert.equal(wide.visible, true);
   assert.equal(G.boxFits(W, H, wide.x - 50, wide.y - 8, 100, 16), true);
 
-  // 400 km across the card: 10 degrees of longitude from the centre is still on
+  // 400 km across the disc: 10 degrees of longitude from the centre is still on
   // the near side — project() says visible — but lands thousands of pixels away.
-  const tight = G.project(0, 10, W, H, 0, 0, radius(400));
+  const tight = G.project(0, 10, W, H, 0, 0, G.discRadiusPx(400, W));
   assert.equal(tight.visible, true, "the near side, not the far one");
   assert.ok(tight.x > W, `x=${tight.x} must be off the card`);
   assert.equal(G.boxFits(W, H, tight.x - 50, tight.y - 8, 100, 16), false);

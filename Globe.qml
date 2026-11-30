@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Window
+import "Geo.js" as Geo
 
 // The globe surface. Corte 1 of E6: a sphere cast per pixel, an equirectangular
 // base map, an antialiased coastline, a graticule and a limb. Relief (E7) and
@@ -14,7 +15,7 @@ Item {
 
   property real centerLat: 0            // degrees, north positive
   property real centerLon: 0            // degrees, east positive
-  property real visibleKm: 20015        // whole Earth: one visible hemisphere plus the limb
+  property real visibleKm: 20015        // arc across the disc; 20015 km is the whole Earth
   property real gridDeg: 15
   property bool showGrid: true
 
@@ -38,8 +39,12 @@ Item {
   property real divisionStrength: 0.42
   // Each rank appears on its own scale: a state line at the whole-Earth view is
   // noise, and a city outline appears only once the region is worth reading.
-  readonly property real stateFade: 1 - smoothstep(4000, 9000, visibleKm)
-  readonly property real urbanFade: 1 - smoothstep(1200, 2600, visibleKm)
+  // Both fade edges are the images of the widths that were tuned on screen under
+  // the old linear scale (4 000→9 000 and 1 200→2 600) under the camera's own
+  // law, km' = 2R·asin(km/20015), so each layer appears over the same ground it
+  // appeared over before the scale was corrected.
+  readonly property real stateFade: 1 - smoothstep(2563.8, 5942.7, visibleKm)
+  readonly property real urbanFade: 1 - smoothstep(764.4, 1659.9, visibleKm)
   // One density texel is one degree. When a degree covers more than ~24 screen
   // pixels the layer has become a region map, and individual stations (corte 2)
   // take over; it fades out over 24..48 px instead of turning into a wash.
@@ -51,7 +56,11 @@ Item {
   // deep zoom never pretends to relief it does not have.
   readonly property real degPerTexel: terrainImage.sourceSize.width > 0
     ? 360 / terrainImage.sourceSize.width : 0.1171875
-  readonly property real degPerPixel: (visibleKm / 111.32) / Math.max(1, Math.min(width, height))
+  // Degrees per pixel at the centre of the card, from the same radius the
+  // shader draws with. It used to be (visibleKm / 111.32) / min(w,h) — a linear
+  // scale belonging to a different projection, which drifted from the sphere as
+  // the disc outgrew the card and mis-scaled every layer that fades by it.
+  readonly property real degPerPixel: Geo.degPerPixel(radiusPx)
   readonly property real texelPixels: degPerPixel > 0 ? degPerTexel / degPerPixel : 0
   // Two weights, because they answer different questions. The palette (which band
   // of altitude or depth a place is in) stays true however coarse the texel is;
@@ -120,12 +129,11 @@ Item {
   // Radius in pixels is what the shader needs; the camera thinks in kilometres
   // of surface across the disc, which is what a person judges when zooming.
   readonly property real radiusPx: {
-    // Orthographic disc: the radius that makes a visibleKm-wide cap fill the
-    // item. Zooming in grows the disc past the item, which is exactly the
+    // Orthographic disc: visibleKm is the arc across the cap the disc shows
+    // (20015 km for the whole Earth), and the radius follows from the sine.
+    // Zooming in grows the disc past the item, which is exactly the
     // spherical-cap view, and the same ray maths keeps working.
-    var half = Math.min(width, height) * 0.47
-    var r = half * (20015 / Math.max(150, Math.min(40000, visibleKm)))
-    return Math.max(4, r)
+    return Math.max(4, Geo.discRadiusPx(visibleKm, Math.min(width, height)))
   }
 
   ShaderEffect {

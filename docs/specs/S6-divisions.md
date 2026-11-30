@@ -14,16 +14,22 @@ a **distance field**, not a drawing:
   half width it was given **in degrees**;
 - the panel computes that half width as `degPerPixel × 0.5`, so the line is
   always one screen pixel wide, at any scale, with one pixel of antialiasing.
+  `degPerPixel` is derived from the sphere's own radius (`57.2958/radiusPx`, the
+  local scale at the centre of the card), not from a linear km-per-width rule:
+  before that correction the half width came out at 0.74 px and every division
+  line was painted 1.5 px wide while this document claimed 1.
 
 ## 2. What is drawn, and when
 
 | Layer | Appears from | Reads as |
 |---|---|---|
-| first-level divisions (states, provinces) | fades in between 9 000 and 4 000 km | a thin light line, `rgba(207,216,221)`, strength 0.42 |
-| urban footprint | fades in between 2 600 and 1 200 km | a soft grey area, strength 0.18 |
+| first-level divisions (states, provinces) | fades in between 5 943 and 2 564 km | a thin light line, `rgba(207,216,221)`, strength 0.42 |
+| urban footprint | fades in between 1 660 and 764 km | a soft grey area, strength 0.18 |
 
-Above 9 000 km neither appears: at the whole-Earth view the lines are noise, the
-same rule the place names follow (S5).
+Above 5 943 km neither appears: at the whole-Earth view the lines are noise, the
+same rule the place names follow (S5). The two numbers are the old 9 000/4 000
+and 2 600/1 200 mapped through the camera's law, so the ground each layer covers
+is the one it was tuned against.
 
 ## 3. Why the cities are an area and not an outline
 

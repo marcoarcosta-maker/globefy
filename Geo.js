@@ -140,6 +140,39 @@ function project(lat, lon, itemW, itemH, centerLat, centerLon, radiusPx) {
   return { x: itemW / 2 + px * r, y: itemH / 2 - py * r, visible: true, px: px, py: py };
 }
 
+// ---- the camera's one scale ----------------------------------------------
+//
+// An orthographic projection shows exactly one hemisphere: the disc's radius is
+// the image of 90 degrees of surface, and a point `theta` from the centre lands
+// `radiusPx * sin(theta)` away from it (the same law `project()` and
+// `pointerRay()` already use). The kilometres the camera names are therefore
+// the arc from limb to limb of the cap the disc represents — 20 015 km for the
+// whole Earth — and the radius follows from it through the sine, not through a
+// proportion. Treating the kilometres as a linear scale of km per item width is
+// a different projection, and the two part company as the disc outgrows the
+// card: at 400 km over an 860-px card the linear reading put a degree at
+// 0.00418 deg/px while the sphere's own centre was at 0.00284, a factor of 1.47.
+// Everything that fades or measures by degrees per pixel, and the click
+// tolerance with it, inherited that error.
+var DISC_MARGIN = 0.47;   // the disc fills this much of the item's short side at the whole Earth
+
+// Radius in QML units for a camera that names `km` across the disc.
+function discRadiusPx(km, shortSide) {
+  var half = Math.max(1, shortSide) * DISC_MARGIN;
+  // Beyond the whole Earth there is nothing to zoom out to: the limb stops here.
+  var theta = Math.min(Math.PI / 2, Math.max(0, (km / 2) / SPHERE_R_KM));
+  var s = Math.sin(theta);
+  return s > 1e-9 ? half / s : half;
+}
+
+// The scale at the centre of the card, where the projection is locally
+// undistorted. This is the one the shader's line widths are written in (a half
+// width of 0.5 deg/px is exactly half a pixel there) and the one the layer
+// fades are judged by; near the limb the projection compresses and no single
+// number can be true.
+function degPerPixel(radiusPx) { return (180 / Math.PI) / Math.max(1, radiusPx); }
+function kmPerPixel(radiusPx) { return SPHERE_R_KM / Math.max(1, radiusPx); }
+
 // Screen-space predicate: does the whole box sit inside the item? A label that
 // would be cut by the card's edge is dropped rather than clipped — half a name
 // at the border reads as a defect, and an item painted outside the card lands on

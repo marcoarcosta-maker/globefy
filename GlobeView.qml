@@ -20,7 +20,9 @@ Item {
   property alias radioColor: globeSurface.radioColor
 
   readonly property real minKm: 150
-  readonly property real maxKm: 40000
+  // The whole Earth is the limit: 20015 km is the arc from limb to limb, and
+  // asking for more asks the orthographic disc to show more than a hemisphere.
+  readonly property real maxKm: 20015
 
   function clampLat(v) { return Math.max(-85, Math.min(85, v)) }
   function wrapLon(v) {

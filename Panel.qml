@@ -639,7 +639,9 @@ Panel {
     if (!m) m = /^\s*red\s*=\s*"([^"]+)"/m.exec(txt || "")
     return m ? m[1] : ""
   }
-  readonly property real stationsMaxKm: 4000
+  // Marks give way to the density layer at the screen width where they were
+  // tuned: 4 000 in the old linear scale is 2 564 under the camera's law.
+  readonly property real stationsMaxKm: 2563.8
 
   readonly property var pick: {
     if (!view.hovering || !panel.open) return null
@@ -703,7 +705,7 @@ Panel {
                              view.centerLat, view.centerLon, view.globe.radiusPx)
     if (!ray) return
     if (!reader.running) return
-    var kmPerPx = view.visibleKm / Math.max(1, 2 * view.globe.radiusPx)
+    var kmPerPx = Geo.kmPerPixel(view.globe.radiusPx)
     var tol = Math.max(1, Math.round(10 * kmPerPx))
     reader.write("nearest " + ray.lat.toFixed(4) + " " + ray.lon.toFixed(4) + " " + tol + "\n")
   }

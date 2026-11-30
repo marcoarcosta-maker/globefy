@@ -847,13 +847,78 @@ outside the card, and the names inside are the ones whose box fits. The
 whole-Earth view was re-checked in the same session: countries named inside the
 card as before; a name that no longer fits is dropped rather than cut.
 
-**Found on the way, not fixed.** The footer's kilometres are the camera's
-nominal scale (`degPerPixel = visibleKm / min(w,h)`, linear) while the sphere is
-orthographic (`radiusPx`). The two agree at the whole-Earth view and diverge as
-the disc outgrows the card: at 400 km the linear reading is 0.465 km/px and the
-sphere's centre is 0.315 km/px, a factor of 1.47. Everything that fades by
-`degPerPixel` therefore fades at a slightly different zoom than the geometry
-suggests. One scale should govern both; that is a change of its own.
+**Found on the way, fixed the same day** — see the next entry. The footer's
+kilometres were the camera's nominal scale (`degPerPixel = visibleKm / min(w,h)`,
+linear) while the sphere was orthographic (`radiusPx`): at 400 km the linear
+reading was 0.465 km/px and the sphere's centre 0.315, a factor of 1.47.
+
+## One scale for the sphere and the layers (2026-11-30)
+
+The divergence recorded in the entry above is fixed. There were two scales: the
+sphere was drawn with `radiusPx = 0.47·min(w,h)·20015/visibleKm` — an
+orthographic disc, where a point `θ` from the centre lands `r·sinθ` away — while
+every layer that measures degrees computed
+`degPerPixel = (visibleKm/111.32)/min(w,h)`, a *linear* scale belonging to a
+different projection. They agree at the whole-Earth view and part company as the
+disc outgrows the card.
+
+One law now, in `Geo.js` and used by everything:
+
+- `visibleKm` is the arc across the cap the disc shows: 20 015 km is the whole
+  Earth, because an orthographic disc is one hemisphere;
+- `radiusPx = 0.47·min(w,h) / sin(visibleKm / 2R)`, clamped at the whole Earth —
+  the margin (`0.47`) is what leaves the atmosphere its room outside the limb;
+- `degPerPixel = 57.2958 / radiusPx` and `kmPerPixel = 6371.0088 / radiusPx`,
+  the local scale at the centre of the card, where the projection is
+  undistorted. The shader's line widths, the relief and radio fades and the
+  click tolerance all read that one number now.
+
+| Quantity | Before | After |
+|---|---|---|
+| `degPerPixel`, whole Earth, 1600-px item | 0.1124 °/px | 0.0762 °/px |
+| `degPerPixel`, 400 km, same item | 0.002246 °/px | 0.002391 °/px |
+| Division line, half width `degPerPixel·0.5` | 0.74 px — 1.5 px painted, not the 1 px S6 claims | 0.50 px, 1 px + antialias |
+| Click tolerance, 10 px of ground at 400 km, 860-px card | 1 km | 4.9 km |
+| `radiusPx` at 400 km, 1600-px item | 37 628 px | 23 959 px |
+| Zoom-out limit | 40 000 km (an arc no hemisphere has) | 20 015 km |
+
+**Measured, not assumed.** Same scene, same explicit sun, 20 015 km, 2560 × 1600,
+`tests/offscreen/render.qml`: the two trees differ in 1.87 % of pixels (76 630),
+maximum channel difference 22, against a run-to-run floor of 0.002 %. The cause
+was isolated to the single binding by rebuilding with only `degPerPixel` reverted
+(0.002 % again). What changed is the hillshade: one terrain texel now covers
+1.54 px at the whole Earth instead of 1.04, and `reliefShade`'s fade (1.5 → 3 px
+per texel) has just begun — 0.998 instead of 1.000. The disc itself is
+pixel-identical, as it must be: at 20 015 km both laws give the same radius.
+
+**Cost unchanged.** `scripts/bench-globe.sh 1440 1440 6`, three runs each:
+874/876/874 frames against 875/873/875, GUI thread 0.083 ms per frame in both.
+Only uniform values changed; nothing was added per frame.
+
+**The calibrations moved with the scale.** Everything that compared `visibleKm`
+to a threshold was tuned on screen against the old linear reading, so each edge
+was mapped through the same law, `km' = 2R·asin(km/20015)`, which leaves the
+card showing the ground it showed then:
+
+| Where | Old | New |
+|---|---|---|
+| place names: states from | 9 000 | 5 943 |
+| place names: cities from | 4 000 | 2 564 |
+| place names: cities ≥ 2 M from | 1 500 | 956 |
+| place names: cities ≥ 300 k from | 700 | 446 |
+| state boundaries fade in over | 4 000 → 9 000 | 2 564 → 5 943 |
+| urban footprint fades in over | 1 200 → 2 600 | 764 → 1 660 |
+| station marks give way to the density layer | 4 000 | 2 564 |
+
+The existing tests were not touched and still pass, which is the point: the
+screen names the same places at the same zooms.
+
+**Verified on screen** in the running shell, three zooms: the whole Earth at
+"20015 km" with the halo intact and every country name inside the card; 400 km
+over São Paulo, footer reading 400 km while the card spans about 426 km — the
+disc's arc is the number, the card is the 6 % wider margin — and no name outside
+it; 1 800 km over Minas Gerais with states in capitals, cities below them and
+division lines thin and continuous.
 
 ## Globefy targets
 
