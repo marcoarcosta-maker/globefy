@@ -14,18 +14,27 @@ every province of Europe is not an overview.
 
 | Visible width | Countries | States | Cities |
 |---|---|---|---|
-| ≥ 9 000 km | yes, at most 42, the weightiest | no | no |
-| 4 000 – 9 000 km | yes | yes, at most 48 | no |
-| 1 500 – 4 000 km | yes | yes | above 2 000 000 |
-| 700 – 1 500 km | yes | yes | above 300 000 |
-| < 700 km | yes (if it still reaches) | yes | above 20 000 |
+| ≥ 5 943 km | yes, at most 42, the weightiest | no | no |
+| 2 564 – 5 943 km | yes | yes, at most 48 | no |
+| 956 – 2 564 km | yes | yes | above 2 000 000 |
+| 446 – 956 km | yes | yes | above 300 000 |
+| < 446 km | yes (if it still reaches) | yes | above 20 000 |
 
 The order is the point: a country, then its states, then its cities. The first
 version let cities in at 9 000 km while states waited for 3 000, so a map at
 5 000 km named capitals where it should have named states.
 
+The four edges were tuned on screen as 9 000 / 4 000 / 1 500 / 700; when the
+camera's scale was corrected on 2026-11-30 each was mapped through the same law
+(`km' = 2R·asin(km/20015)`), which leaves the card showing the ground it showed
+then. `docs/PLACAR.md` records the mapping and the arithmetic.
+
 Three ranks, three voices: the country in upper case with wide spacing and bold,
-the state in upper case a step smaller, the city in lower case — as the owner asked.
+the state in upper case a step smaller, and the city in its **own spelling** —
+"São Caetano do Sul", not "são caetano do sul". The panel used to force the city
+to lower case; the owner asked for the capitals back on 2026-11-30 and the
+gazetteer's display name was already cased, so the panel simply stopped undoing
+it.
 
 "Weight" is the summed population of that region's own cities in the gazetteer.
 Area is not in the data; counting cities would let thirty villages outweigh one

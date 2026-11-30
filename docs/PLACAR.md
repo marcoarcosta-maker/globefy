@@ -1071,6 +1071,25 @@ Verified on screen with tiles cut fresh by the running shell: 150 km over Macaé
 and 300 km over Recife — no scratches, the coast continuous, the labels in
 place. On clean rows the land-to-sea transition measures **one pixel**.
 
+## City names keep their capitals (2026-11-30)
+
+The owner, zooming: *"os nomes das cidades estão completamente em lowercase…
+"são caetano" deve ser "São Caetano""*. Only the panel was at fault — it printed
+`modelData.name.toLowerCase()`. The gazetteer's display name has always carried
+the right case (San Paulo, São Bernardo do Campo), which is why the search
+dropdown, the station card and the CLI were already right, and only the globe
+was not.
+
+Sampled before touching anything: 261 city labels over São Paulo, Recife and
+Paris, **261** arriving with a capital — the data needs no repair. The line is
+now `modelData.name`, and a test asserts that the helper's city labels match
+`^\p{Lu}`, so a future change that decases them fails in CI rather than on the
+map.
+
+Verified on screen at 400 km over São Paulo: "São Paulo", "São Caetano do Sul",
+"Santo André", "São Bernardo do Campo", "Bragança Paulista", with the state still
+in CAIXA ALTA ("SÃO PAULO") beside the city — the two voices kept apart.
+
 ## Globefy targets
 
 | Metric | Target |

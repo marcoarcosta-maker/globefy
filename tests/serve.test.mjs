@@ -239,6 +239,11 @@ test("labels follow the zoom: countries above, cities below", async () => {
     const close = await s.answer("labels -22.37 -41.78 400 90");
     assert.ok(close.labels.some((l) => l.kind === "city"), "a region shows its cities");
     assert.ok(close.labels.some((l) => l.kind === "state"), "…and its states");
+    // The panel draws a city name as it arrives: the data must already be cased,
+    // or the map shows "são caetano do sul" and it was the panel's fault once.
+    const cities = close.labels.filter((l) => l.kind === "city");
+    assert.ok(cities.every((l) => /^\p{Lu}/u.test(l.name)),
+              "city names arrive capitalised: " + cities.map((l) => l.name).slice(0, 5).join(", "));
   } finally { await s.stop(); }
 });
 

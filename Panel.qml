@@ -121,7 +121,10 @@ Panel {
               // The disc sits on the coordinate; the name starts beside it.
               x: modelData.kind === "city" ? modelData.textX : (modelData.x - width / 2)
               y: modelData.y - height / 2
-              text: modelData.kind === "city" ? modelData.name.toLowerCase() : modelData.name.toUpperCase()
+              // Cities keep the gazetteer's own spelling — "São Caetano do Sul",
+              // not "são caetano do sul". The data is already cased; the panel was
+              // the only place that undid it.
+              text: modelData.kind === "city" ? modelData.name : modelData.name.toUpperCase()
               color: Color.foreground
               opacity: modelData.kind === "country" ? 0.92 : (modelData.kind === "state" ? 0.70 : 0.90)
               font.family: Style.font.family
