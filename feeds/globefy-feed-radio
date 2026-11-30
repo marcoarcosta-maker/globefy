@@ -381,9 +381,29 @@ def write_all(out_dir, ppm, density, meta):
                                                   separators=(",", ":")).encode("utf-8"))
 
 
+def join_split_near(argv):
+    """Rewrite `--near -23.5,-46.6,120` as one token.
+
+    Before Python 3.13, argparse refuses a value that starts with a minus and is
+    not a plain negative number, answering "expected one argument". The plugin
+    always passes `--near=...`; a person typing the CLI will not.
+    """
+    out, i = [], 0
+    while i < len(argv):
+        item = argv[i]
+        if (item == "--near" and i + 1 < len(argv)
+                and argv[i + 1].startswith("-") and "," in argv[i + 1]):
+            out.append("--near=" + argv[i + 1])
+            i += 2
+            continue
+        out.append(item)
+        i += 1
+    return out
+
+
 def main(argv=None):
     try:
-        args = parse_args(sys.argv[1:] if argv is None else argv)
+        args = parse_args(join_split_near(list(sys.argv[1:] if argv is None else argv)))
         records, overflow = load_records(args.in_path)
         kept, dropped, no_geo = prepare(records, overflow, args.capacity)
         ppm, density = textures(kept)

@@ -800,6 +800,26 @@ commits.
 Verified on a clone taken **from GitHub**: no match for the city, the home path, the
 screen model or the full name; 34 node tests and 52 Python tests pass there.
 
+## CI: the first four runs failed, and why (2026-11-30)
+
+`.github/workflows/ci.yml` ran four times on the first publication — three
+pushes and the tag, between 02:31 and 02:32 UTC — and failed all four, in 12 to
+23 seconds. Three causes, none of them in the plugin that ships:
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| `ModuleNotFoundError: No module named 'numpy'`, 3 errors and 1 skip in `tests/test_assets.py` | the runner has neither numpy nor Pillow; the workflow installed Python and Node only | the workflow installs both before `scripts/check.sh` |
+| `KeyError: 'near'`, exit 2, empty stderr in `tests/feeds/test_near.py` | Python 3.12's argparse refuses a value that begins with a minus and is not a plain negative number: `--near -23.55,-46.63,120` became "expected one argument". The feeder's `Parser` reports argparse errors as `{"ok": false}` on stdout, so the test saw a missing key instead of an error | `join_split_near()` rewrites the two-token form into `--near=…`; the tests use the single-token form and one test pins the split form |
+| `Cannot find module '…/tests'` in the node step | Node 22 does not accept a directory as a `node --test` argument; Node 26 does, which is why it passed here and failed there | `node --test tests/*.test.mjs` |
+
+`Service.qml` has always passed `--near=…`, so no count and no reading was ever
+wrong on screen: the defect lived in the test's calling convention. The feeder
+toleration was added anyway, because a person typing the CLI at a negative
+latitude meets the same argparse refusal.
+
+Re-run under the runner's own Python (3.12.16, numpy and Pillow installed): 10
+asset tests, 43 feeder tests and 34 node tests, all passing, none skipped.
+
 ## Globefy targets
 
 | Metric | Target |

@@ -23,7 +23,7 @@ STATIONS = [
 ]
 
 
-def run_feed(radius_km, records=None):
+def run_feed(radius_km, records=None, split=False):
     tmp = Path(tempfile.mkdtemp(prefix="globefy-near-"))
     src = tmp / "raw.json"
     rows = records if records is not None else [
@@ -36,10 +36,11 @@ def run_feed(radius_km, records=None):
     src.write_text(json.dumps(rows))
     out = tmp / "out"
     out.mkdir()
+    near = f"{CENTRE[0]},{CENTRE[1]},{radius_km}"
+    flag = ["--near", near] if split else [f"--near={near}"]
     proc = subprocess.run(
         [str(FEED), "--in", str(src), "--out-dir", str(out), "--rev", "1",
-         "--source", "radio-browser", "--keep-input",
-         "--near", f"{CENTRE[0]},{CENTRE[1]},{radius_km}"],
+         "--source", "radio-browser", "--keep-input", *flag],
         capture_output=True, text=True, cwd=ROOT, timeout=120,
     )
     return proc
@@ -68,6 +69,12 @@ class NearBlock(unittest.TestCase):
         self.assertLess(min(abs(by_name["Norte"] - 0), abs(by_name["Norte"] - 360)), 1)
         self.assertAlmostEqual(by_name["Leste"], 90, delta=1)
         self.assertAlmostEqual(by_name["Sul"], 180, delta=1)
+
+    def test_the_two_token_form_survives_a_negative_latitude(self):
+        """Before 3.13 argparse refuses `--near -23.5,...`; the feeder joins it."""
+        proc = run_feed(120, split=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["near"]["count"], 3)
 
     def test_a_small_radius_finds_nothing_and_says_zero(self):
         near = json.loads(run_feed(5).stdout)["near"]

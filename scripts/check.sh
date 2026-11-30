@@ -40,7 +40,7 @@ fi
 
 echo "== model (node)"
 if [ -d tests ] && ls tests/*.test.mjs >/dev/null 2>&1; then
-  node --test tests/ || fail=1
+  node --test tests/*.test.mjs || fail=1
 else
   echo "skip (no *.test.mjs yet)"
 fi

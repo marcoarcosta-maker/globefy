@@ -55,15 +55,15 @@ the pt/en catalogue (`i18n.js`), the README with a real capture, version 1.0.0, 
 
 Each new layer family (air traffic, maritime, weather and radar, geopolitics)
 is the same shape as E2/E3: one feeder, one data texture, one contract. They
-are listed in `docs/ARCHITECTURE.md` as planned layers and are **not** part of
-the ten steps above.
+are named here and nowhere else — `docs/ARCHITECTURE.md` describes that shape,
+not a list — and they are **not** part of the ten steps above.
 
 Publishing to GitHub and listing on plugins.omarchy.org are decisions, not
 steps: they need a public repository.
 
 ## Standing verifications
 
-`sh scripts/check.sh` before every commit (86 tests: 42 feeder, 10 assets, 34
+`sh scripts/check.sh` before every commit (87 tests: 43 feeder, 10 assets, 34
 node — geodesy, the pointer ray, the helper, the city search and the CLI), `omarchy plugin validate .`, and a measured entry in `docs/PLACAR.md`
 for anything that claims a budget.
 
