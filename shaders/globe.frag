@@ -108,8 +108,11 @@ void main()
         vec2 uv = fragPx / max(ubuf.itemSize, vec2(1.0));
         float star = step(0.9975, hash21(floor(uv * ubuf.itemSize * 0.5)));
         vec3 col = ubuf.spaceColor.rgb + star * 0.35 * ubuf.haloColor.rgb;
+        // The outer glow: 0.22 → 0.15 on 2026-11-30, at the owner's request
+        // ("reduza mais um pouco"). It is the step just outside the limb: with
+        // the old value it measured 42 against space's 7 on a 0-255 luminance.
         float halo = smoothstep(1.20, 1.0, sqrt(r2));
-        col += ubuf.haloColor.rgb * halo * 0.22 * ubuf.haloColor.a;
+        col += ubuf.haloColor.rgb * halo * 0.15 * ubuf.haloColor.a;
         fragColor = vec4(col, ubuf.spaceColor.a + halo * ubuf.haloColor.a) * ubuf.qt_Opacity;
         return;
     }
@@ -265,8 +268,10 @@ void main()
     float rim = smoothstep(0.90, 1.0, sqrt(r2));
     col *= 1.0 - 0.35 * rim;
     float atmosphere = smoothstep(0.80, 1.0, sqrt(r2)) * (1.0 - smoothstep(0.985, 1.0, sqrt(r2)));
-    col += ubuf.haloColor.rgb * atmosphere * 0.09;
-    col += ubuf.haloColor.rgb * pow(rim, 3.0) * ubuf.haloColor.a * 0.30;
+    // The band inside the limb and the rim glow, cut by the same third as the
+    // outer halo so the whole edge keeps its shape and only loses intensity.
+    col += ubuf.haloColor.rgb * atmosphere * 0.06;
+    col += ubuf.haloColor.rgb * pow(rim, 3.0) * ubuf.haloColor.a * 0.21;
 
     fragColor = vec4(col, ubuf.qt_Opacity);
 }

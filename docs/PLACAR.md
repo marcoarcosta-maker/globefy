@@ -1090,6 +1090,36 @@ Verified on screen at 400 km over São Paulo: "São Paulo", "São Caetano do Sul
 "Santo André", "São Bernardo do Campo", "Bragança Paulista", with the state still
 in CAIXA ALTA ("SÃO PAULO") beside the city — the two voices kept apart.
 
+## The atmosphere, dimmed again (2026-11-30)
+
+The owner: *"reduza mais um pouco, o brilho da atmosfera (halo)"*. The edge is
+three additive terms — the outer halo, the band just inside the limb, and the rim
+glow — and all three were cut by roughly a third, so the edge keeps its shape and
+loses intensity, and nothing else moves:
+
+| Term | Before | After |
+|---|---|---|
+| outer halo, `smoothstep(1.20, 1.0, r)` | 0.22 | **0.15** |
+| band inside the limb | 0.09 | **0.06** |
+| inner rim glow, `pow(rim, 3)` | 0.30 | **0.21** |
+
+Measured on the same scene (0°N 10°E at 16 000 km, 900 px, explicit sun), mean
+and p95 luminance in 0–255:
+
+| Ring | Before | After |
+|---|---|---|
+| r 1.02–1.05 R, just outside the limb | 39.8 / 41.3 | 29.4 / 30.5 |
+| r 1.05–1.10 R | 31.9 / 36.6 | 24.0 / 27.7 |
+| r 0.95–0.99 R, the band inside | 135.1 / 207.6 | 124.6 / 196.0 |
+| r < 0.70 R, the disc | 133.1 / 228.8 | 133.1 / 228.8 |
+
+The disc is **pixel-identical** — 0 of 955 909 pixels differ — and so is space
+beyond 1.25 R: the change lives on the limb and nowhere else. The dark rim
+(`col *= 1 − 0.35·rim`) was left alone, because that is shading, not glow.
+
+Verified on screen at the whole-Earth view: the halo reads as a suggestion rather
+than a ring, and the limb is still legible.
+
 ## Globefy targets
 
 | Metric | Target |
