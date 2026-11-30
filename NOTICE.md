@@ -32,10 +32,15 @@ reference it came from and at what resolution.
 - **Natural Earth** — <https://www.naturalearthdata.com/> — public domain —
   coastlines and country borders (`ne_110m_admin_0_boundary_lines_land`) baked into
   `assets/basemap.png`; first-level boundaries
-  (`ne_10m_admin_1_states_provinces_lines`) and urban areas
-  (`ne_10m_urban_areas`) turned into the distance fields of
-  `assets/divisions-states.png` and `assets/divisions-urban.png` by
-  `tools/build-divisions.py`.
+  (`ne_10m_admin_1_states_provinces_lines`) turned into the distance field of
+  `assets/divisions-states.png` by `tools/build-divisions.py`; and the 10m land
+  polygons (`ne_10m_land`), from which the fine geography tiles cut the shoreline
+  at close zoom (`tools/build-geo-tile.py`, S7).
+- **IBGE — malhas territoriais** — <https://www.ibge.gov.br/geociencias/organizacao-do-territorio/malhas-territoriais.html>
+  — free, official Brazilian data — the municipal mesh
+  (`*_Municipios_*.zip`) that gives the fine geography tiles their municipal
+  boundaries. The mesh is **not** redistributed here: the owner places it in
+  `~/.cache/globefy/ibge/` and the tiles are cut locally.
 - **NASA Black Marble** (night lights, planned) — NASA Earth Observatory —
   public domain.
 

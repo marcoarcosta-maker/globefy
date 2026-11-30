@@ -920,6 +920,65 @@ disc's arc is the number, the card is the 6 % wider margin — and no name outsi
 it; 1 800 km over Minas Gerais with states in capitals, cities below them and
 division lines thin and continuous.
 
+## Coastal towns drawn at sea, and the footprint that was not a boundary (2026-11-30)
+
+Two reports from the owner, one root cause each, and one answer for both.
+
+**1. At 150 km, towns stood in the water** — `macaé` was the example. The
+coordinates were right: the base map's own mask says land at that texel, and the
+source says the sea is 0.9 km east of the town's centre. What was wrong was the
+map's resolution: 4096 × 2048 is 0.088° per texel, and at 150 km the card spans
+160 km — **one texel over 53 screen pixels**. The shoreline was not a line but a
+53-pixel gradient, and a town 8 px from the water sat inside it.
+
+**2. The city layer was a built-up area, not a municipal limit.** Confirmed in
+the builder: `ne_10m_urban_areas`, at 4.9 km per texel. At close range that was
+a grey smear which covered the sea as readily as the town — visible in the
+before-shot beside `macaé`. The owner asked for the municipal outline.
+
+Both are the same missing thing: geography at the scale being shown. The answer
+is `docs/specs/S7-fine-geography.md` — a tile per degree block, cut on demand
+from the vectors, sampled in the fragment's own latitude and longitude:
+
+| Piece | Measured |
+|---|---|
+| tile | 8° × 8° (16° above 50° N/S), 2048², 0.435 km per texel |
+| R | land mask drawn at 2× and downsampled; the shader thresholds it, so the coast is one pixel at any magnification |
+| G | distance to the nearest municipal boundary, 8 bits over 16 texels — the S6 method, so the line is a width in degrees |
+| build | **1.3 s** on one core, 189 KB per tile, outside the request path (the panel is told "building" and asks again in 1.5 s) |
+| cache | 120 tiles by age; nothing is added to the shipped package |
+| asked for | below 600 km, where the card spans ≤ 640 km — inside one tile |
+
+The municipal ring runs along the coast as well as along its neighbours, so the
+first tile drew a boundary line over the sea. The builder now subtracts the
+land mask's own edge, dilated by two texels, before measuring the field: the
+shore is drawn once, by the mask.
+
+The urban footprint was removed with it: `divisions-urban.png` (0.13 MB), its
+image, its sampler and its shader branch are gone, and `division.y` is a retired
+slot so the uniform block does not shift.
+
+**Verified on screen**, same camera before and after: 150 km over Macaé — before,
+a 53-px gradient and a grey smear over the ocean; after, a thin coast line,
+Macaé's disc on land, and the municipal mesh of Rio de Janeiro state (the tile
+covers ±4°, so `cabo frio`, `búzios` and `araruama` appear in their own
+municipalities). At 500 km the same mesh over Rio and Espírito Santo; at 900 km
+the tile is dropped and the base map returns — the coast softens, and nothing
+else changes, with no seam at the box edge.
+
+Tests: 99 (43 feeder, 14 assets and tiles, 42 node). The four tile tests build a
+one-degree tile from hand-written GeoJSON — a polygon for the land mask, a line
+for the municipal field, a ring that follows the shore to prove the shore is
+subtracted, and a tile of open sea that must come out all water. The three
+helper tests drive the on-demand path with a stub builder: cut once, answered
+from the file afterwards, the municipal flag read from the sidecar, and 16° tiles
+above 50° latitude where a degree of longitude is shorter.
+
+**Found while measuring, not fixed:** the tile box is one per view, so the panel
+must keep the camera inside it — above 600 km it does, by not asking. A view
+wider than one tile at close zoom would need four textures and a seam policy;
+that is a different piece of work.
+
 ## Globefy targets
 
 | Metric | Target |

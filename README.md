@@ -25,7 +25,10 @@ only while it is shown.
   the scale where it is useful: the country from the whole-Earth view in, the state
   once a region fills the card, the city after that — in that order.
 - **Boundaries.** State lines, drawn from a distance field so the stroke stays one
-  screen pixel at any zoom, and the built-up footprint of cities.
+  screen pixel at any zoom. Below 600 km the map adds the **municipal** lines of
+  Brazil and a shoreline cut from Natural Earth's 10 m land — the fine geography
+  tile of `docs/specs/S7-fine-geography.md`, cut on demand so a town on the beach
+  stays on land (`macaé` was the case that asked for it).
 - **Search.** Type a station, a country or a city: "curitiba" answers with the
   stations nearest Curitiba, with their distance.
 - **Click the globe.** Anywhere on the sphere becomes the nearest station, which
@@ -108,12 +111,20 @@ Stated here so the limits are known rather than discovered:
   data and by its refusal message, not by a real tile.
 - **Only canonical place names are indexed.** "Lisboa" does not find "Lisbon";
   alternate spellings would multiply the index several times over.
-- **Boundaries below ~700 km.** One texel of the field is 0.022°, wider than one
-  screen pixel at that scale, so a state line there is two or three pixels and
-  shows the texture's steps. A 16384-wide field would push the limit down at the
-  cost of 134 MB of memory; it was not built.
-- **Cities are drawn as a footprint, not an outline**, for the same resolution
-  reason.
+- **Boundaries below ~700 km.** One texel of the state field is 0.022°, wider
+  than one screen pixel at that scale, so a state line there is two or three
+  pixels and shows the texture's steps. A 16384-wide field would push the limit
+  down at the cost of 134 MB of memory; it was not built. Municipal lines do not
+  come from that field: they come from the fine tile (S7), which is cut per
+  region at 0.435 km per texel.
+- **Municipal lines are Brazilian.** They exist where the IBGE mesh is installed
+  and nowhere else: the mesh is official, free and not redistributed here. Place
+  it once and the lines appear — the shore is fixed everywhere regardless:
+
+  ```bash
+  curl -o ~/.cache/globefy/ibge/BR_Municipios_2024.zip \
+    https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territoriais/malhas_municipais/municipio_2024/Brasil/BR_Municipios_2024.zip
+  ```
 - **Memory.** The helper holds the station catalogue, the place index and the
   regions: measured 96 MB resident, above the 40 MiB per-layer figure the project
   set itself. Declared, not hidden.

@@ -21,16 +21,19 @@ Globe.qml              GPU globe ShaderEffect                    (E6)
 Geo.js                 pure JS: WGS84, ray, grid/tile samples    (E4)
 bin/globefy            the CLI: query|tile|info|play|pause|stop|volume|sink|status (E4, E9)
 bin/globefy-serve      the pointer reading for the panel: one JSON line per request,
-                       owns the grid, the tile cache and the on-demand build (E7)
+                       owns the grid, both tile caches and their on-demand builds (E7, S7)
 feeds/globefy-feed-radio   Radio Browser → data texture + density + meta + summary (E2)
 tools/build-terrain.*      ETOPO1 → terrain.png + dem025.bin     (E3)
 tools/build-basemap.py     Natural Earth → basemap.png (land, ice, borders) (E6)
 tools/dem-tile.py          1' tiles cut from the local ETOPO1 source (E4)
 tools/build-gazetteer.py   GeoNames cities15000 -> assets/gazetteer.bin (E8)
 tools/build-divisions.py   Natural Earth -> the boundary distance fields (S6)
+tools/build-geo-tile.py    one degree block of fine geography: coast + municipal
+                           lines, cut from vectors on demand (S7)
 player/globefy-player  mpv + MPRIS daemon                        (E9)
 assets/                basemap.png, terrain.png, dem025.bin, gazetteer.bin,
-                       regions.json, divisions-states.png, divisions-urban.png
+                       regions.json, divisions-states.png
+                       (tiles and the municipal mesh live in ~/.cache/globefy)
 shaders/               globe.vert|frag and the .qsb packs
 tests/                 geo (node), feeds and assets (python), offscreen + bench (qml)
 docs/                  this file, ROADMAP.md, PLACAR.md, specs/

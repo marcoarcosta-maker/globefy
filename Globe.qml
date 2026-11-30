@@ -44,7 +44,6 @@ Item {
   // law, km' = 2R·asin(km/20015), so each layer appears over the same ground it
   // appeared over before the scale was corrected.
   readonly property real stateFade: 1 - smoothstep(2563.8, 5942.7, visibleKm)
-  readonly property real urbanFade: 1 - smoothstep(764.4, 1659.9, visibleKm)
   // One density texel is one degree. When a degree covers more than ~24 screen
   // pixels the layer has become a region map, and individual stations (corte 2)
   // take over; it fades out over 24..48 px instead of turning into a wash.
@@ -118,13 +117,30 @@ Item {
   }
 
   property string baseMapPath: "assets/basemap.png"
+
+  // ---- fine geography tile (2026-11-30) ----------------------------------
+  // The base map carries 0.088 deg per texel; at the closest zoom one texel
+  // covers 53 screen pixels and a town on the beach lands inside the gradient.
+  // Below the zoom where that happens the panel lends us a tile cut from the
+  // source vectors for this ground: R land mask, G distance to the nearest
+  // municipal boundary. Empty means the base map still tells the truth.
+  property string geoTilePath: ""
+  property real geoLat0: 0          // south-west corner of the tile, degrees
+  property real geoLon0: 0
+  property real geoSpan: 8
+  property int geoSize: 2048
+  property bool geoMunicipal: false
+  // Half the municipal line, in the tile's own texels: one screen pixel is
+  // degPerPixel degrees, and one texel is geoSpan/geoSize of them.
+  readonly property real geoMuniTexels: geoSpan > 0
+    ? Math.max(0.30, degPerPixel * 0.5 * geoSize / geoSpan) : 0
   // Both textures must be in before the shader samples them: a missing terrain
   // would paint every land cell as sea level (elev 0) instead of saying nothing.
   readonly property bool ready: mapImage.status === Image.Ready
     && (!root.showRelief || terrainImage.status === Image.Ready)
     && (!root.showRadio || root.densityPath === "" || densityImage.status === Image.Ready)
     && (root.stateFade <= 0.001 || statesImage.status === Image.Ready)
-    && (root.urbanFade <= 0.001 || urbanImage.status === Image.Ready)
+    && (root.geoTilePath === "" || geoImage.status === Image.Ready)
 
   // Radius in pixels is what the shader needs; the camera thinks in kilometres
   // of surface across the disc, which is what a person judges when zooming.
@@ -175,7 +191,9 @@ Item {
 
     // Division layer: half widths in degrees, so one screen pixel stays one pixel
     // at any zoom — the request that a line never becomes a band.
-    property vector4d division: Qt.vector4d(root.stateFade, root.urbanFade,
+    // y carries nothing now: it was the urban footprint, replaced by the
+    // municipal outline of the fine tile (2026-11-30).
+    property vector4d division: Qt.vector4d(root.stateFade, 0,
                                            Math.max(0.00002, root.degPerPixel * 0.5),
                                            Math.max(0.00002, root.degPerPixel * 0.35))
     property vector4d division2: Qt.vector4d(root.divisionsRangeDeg, root.divisionsRangeDeg,
@@ -183,11 +201,18 @@ Item {
     property vector4d divisionInk: Qt.vector4d(root.divisionColor.r, root.divisionColor.g,
                                                root.divisionColor.b, root.divisionStrength)
 
+    // The fine geography tile: x = weight, y/z = its south-west corner, w = span;
+    // then the municipal half width in texels, and whether the tile carries any.
+    property vector4d geo: Qt.vector4d(root.geoTilePath !== "" ? 1 : 0,
+                                       root.geoLon0, root.geoLat0, root.geoSpan)
+    property vector4d geo2: Qt.vector4d(root.geoMuniTexels, 0,
+                                        root.geoMunicipal ? 1 : 0, 0)
+
     property variant basemap: mapImage
     property variant terrain: terrainImage
     property variant radioDensity: densityImage
     property variant statesSdf: statesImage
-    property variant urbanArea: urbanImage
+    property variant geoTile: geoImage
 
     vertexShader: "shaders/globe.vert.qsb"
     fragmentShader: "shaders/globe.frag.qsb"
@@ -205,7 +230,9 @@ Item {
     onStatusChanged: if (status === Image.Error) console.warn("globefy: terrain failed to load:", source)
   }
 
-  // The two distance fields, baked by tools/build-divisions.py.
+  // The distance field of the first-level boundaries, baked by
+  // tools/build-divisions.py. (The city footprint that used to sit beside it was
+  // a blurred area at close range; the municipal outline replaces it.)
   Image {
     id: statesImage
     source: "assets/divisions-states.png"
@@ -214,15 +241,6 @@ Item {
     cache: false
     smooth: true
     onStatusChanged: if (status === Image.Error) console.warn("globefy: state boundaries failed to load:", source)
-  }
-  Image {
-    id: urbanImage
-    source: "assets/divisions-urban.png"
-    visible: false
-    asynchronous: false
-    cache: false
-    smooth: true
-    onStatusChanged: if (status === Image.Error) console.warn("globefy: city boundaries failed to load:", source)
   }
 
   // E8's density texture: the feeder's radio-density.png (Qt cannot decode the
@@ -235,6 +253,16 @@ Item {
     cache: false
     smooth: true
     onStatusChanged: if (status === Image.Error) console.warn("globefy: radio density failed to load:", source)
+  }
+
+  Image {
+    id: geoImage
+    source: root.geoTilePath !== "" ? "file://" + root.geoTilePath : ""
+    visible: false
+    asynchronous: false
+    cache: false
+    smooth: true
+    onStatusChanged: if (status === Image.Error) console.warn("globefy: geography tile failed to load:", source)
   }
 
   Image {

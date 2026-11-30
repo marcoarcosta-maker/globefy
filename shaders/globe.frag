@@ -42,16 +42,21 @@ layout(std140, binding = 0) uniform buf {
     vec4 radioTint;        // the layer's own colour (a signal, not a terrain shade)
     // State and city boundaries, drawn from distance fields so the line keeps the
     // width we ask for in degrees — one screen pixel's worth — at any zoom.
-    vec4 division;         // x = state fade, y = urban fade, z/w = half width, in degrees
+    vec4 division;         // x = state fade, y = retired (was the urban footprint), z/w = half width
     vec4 division2;        // x/y = the field's range in degrees, z = antialias width
     vec4 divisionInk;      // rgb = ink, a = strength for states
+    // Fine geography tile (2026-11-30): the coast and the municipal lines cut
+    // from the source vectors, in the fragment's own degrees. x = weight, y/z =
+    // the tile's south-west corner, w = its span.
+    vec4 geo;
+    vec4 geo2;             // x = municipal half width in texels, z = the tile has any
 } ubuf;
 
 layout(binding = 1) uniform sampler2D basemap;
 layout(binding = 2) uniform sampler2D terrain;   // S2: R hillshade, G depth, B elevation
 layout(binding = 3) uniform sampler2D radioDensity;   // E8: log2 station count per 1° cell
 layout(binding = 4) uniform sampler2D statesSdf;      // distance to the nearest first-level line
-layout(binding = 5) uniform sampler2D urbanArea;      // 1 inside the built-up footprint
+layout(binding = 5) uniform sampler2D geoTile;        // R land mask, G municipal distance
 
 const float PI = 3.14159265359;
 
@@ -128,7 +133,21 @@ void main()
     // The base map is not a power of two, so wrap u by hand and never mipmap.
     vec4 base = texture(basemap, uv);
 
-    float mask = base.r;
+    // --- the fine geography tile, when the panel lends us one --------------
+    // Its box is carried in degrees, so the sample uses this fragment's own
+    // latitude and longitude: no projection, no seam on the sphere. Outside the
+    // box the base map answers, which is where the tile has nothing to say.
+    vec2 geoUV = vec2((lon - ubuf.geo.y) / ubuf.geo.w,
+                      (ubuf.geo.z + ubuf.geo.w - lat) / ubuf.geo.w);
+    float inside = step(0.0, geoUV.x) * step(geoUV.x, 1.0)
+                 * step(0.0, geoUV.y) * step(geoUV.y, 1.0);
+    float geoW = ubuf.geo.w > 0.0 ? ubuf.geo.x * inside : 0.0;
+    vec4 geo = texture(geoTile, clamp(geoUV, 0.0, 1.0));
+
+    // The mask that decides land, sea and the shoreline: the tile's where it
+    // governs, the base map's elsewhere. It is a threshold on an antialiased
+    // mask at both ends, so the coast stays one pixel at any magnification.
+    float mask = mix(base.r, geo.r, geoW);
     float aa = max(fwidth(mask) * 0.75, 1e-5);
     float land = smoothstep(0.5 - aa, 0.5 + aa, mask);
 
@@ -175,9 +194,12 @@ void main()
     col = mix(col, ubuf.coastColor.rgb, coast * ubuf.coastColor.a);
 
     // Political borders: rasterised at one texel in basemap.b. Fade them out when
-    // a texel covers less than about a pixel, or they turn into noise.
+    // a texel covers less than about a pixel, or they turn into noise — and
+    // entirely where the fine tile governs, because at that magnification a
+    // one-texel border is a fifty-pixel smear, not a border.
     float borders = base.b;
     borders *= 1.0 - smoothstep(0.35, 0.9, max(fwidth(lon), fwidth(lat)));
+    borders *= 1.0 - geoW;
     col = mix(col, ubuf.borderColor.rgb, borders * ubuf.borderColor.a * land);
 
     if (ubuf.showGrid > 0.5) {
@@ -217,14 +239,23 @@ void main()
             float a = 1.0 - smoothstep(ubuf.division.z, ubuf.division.z + aa, d);
             col = mix(col, ubuf.divisionInk.rgb, a * ubuf.division.x * ubuf.divisionInk.a);
         }
-        if (ubuf.division.y > 0.001) {
-            // A footprint, not a line: the edge is a texel wide at 8192 and a thin
-            // outline cannot be resolved there, while an area reads correctly at
-            // every scale. The filter softens the boundary.
-            float c = texture(urbanArea, uv).r;
-            float a = smoothstep(0.30, 0.80, c);
-            col = mix(col, ubuf.divisionInk.rgb, a * ubuf.division.y * ubuf.divisionInk.a * 0.42);
-        }
+        // The urban footprint that used to live here was a built-up AREA at
+        // 4.9 km per texel — at close range a grey smear that covered the sea as
+        // readily as the town. The municipal outline from the fine tile replaces
+        // it (2026-11-30); `division.y` is kept as a slot so the block does not
+        // shift, and the project no longer ships that texture.
+    }
+
+    // --- municipal boundaries, from the same tile --------------------------
+    // Two jurisdictions meeting: the line the owner asked for instead of the
+    // built-up footprint. Half width in the tile's texels, so it stays one
+    // screen pixel however far the tile is magnified.
+    if (ubuf.geo2.z > 0.5 && geoW > 0.01) {
+        float dm = geo.g * 16.0;
+        float halfW = max(ubuf.geo2.x, 0.02);   // "half" is reserved in GLSL
+        float aaM = max(fwidth(dm) * 0.75, 0.10);
+        float a = 1.0 - smoothstep(halfW, halfW + aaM, dm);
+        col = mix(col, ubuf.divisionInk.rgb, a * geoW * ubuf.divisionInk.a * 0.85);
     }
 
     // --- E8: radio density ------------------------------------------------

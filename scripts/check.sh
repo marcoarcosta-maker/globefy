@@ -29,7 +29,7 @@ else
 fi
 
 echo "== assets (elevation artefacts)"
-python3 -m unittest discover -s tests -t . -p 'test_assets.py' || fail=1
+python3 -m unittest discover -s tests -t . -p 'test_*.py' || fail=1
 
 echo "== feeders (python)"
 if [ -d tests/feeds ]; then

@@ -667,10 +667,48 @@ Panel {
     onTriggered: root.requestReading()
   }
 
+  // Fine geography (2026-11-30). The base map carries 0.088 deg per texel; at
+  // the closest zoom that is 53 screen pixels and a town on the beach lands in
+  // the gradient. Below GEO_ABOVE_KM the helper cuts a tile from the source
+  // vectors for the ground being shown; above it the base map still answers.
+  readonly property real geoAboveKm: 600
+  property bool geoBuilding: false
+
+  function requestGeoTile() {
+    if (!root.opened || !reader.running) return
+    if (view.visibleKm > root.geoAboveKm) {
+      if (view.globe.geoTilePath !== "") view.globe.geoTilePath = ""
+      return
+    }
+    reader.write("geotile " + view.centerLat.toFixed(4) + " " + view.centerLon.toFixed(4) + "\n")
+  }
+
+  function applyGeoTile(r) {
+    if (r.building === true) { geoBuilding = true; return }
+    geoBuilding = false
+    if (r.ok !== true) return
+    var g = view.globe
+    g.geoLat0 = r.lat0
+    g.geoLon0 = r.lon0
+    g.geoSpan = r.span
+    g.geoSize = r.size || 2048
+    g.geoMunicipal = r.municipal === true
+    g.geoTilePath = r.path
+  }
+
   Timer {
     id: stationSettle
     interval: 250
-    onTriggered: { root.requestStations(); root.placeLabels(); root.requestLabels() }
+    onTriggered: { root.requestStations(); root.placeLabels(); root.requestLabels(); root.requestGeoTile() }
+  }
+
+  // While the helper is cutting a tile, ask again: the first answer to a hole
+  // says "building" and the build itself runs outside the request path.
+  Timer {
+    interval: 1500
+    running: root.geoBuilding
+    repeat: true
+    onTriggered: root.requestGeoTile()
   }
 
   Timer {
@@ -999,6 +1037,7 @@ Panel {
       root.choice = order.length ? 0 : -1
       return
     }
+    if (r.request === "geotile") { root.applyGeoTile(r); return }
     if (r.labels) { root.labelItems = r.labels; root.placeLabels(); return }
     if (r.stations) { root.applyStations(r); return }
     // Both the mark's click and the globe's click arrive here: one path, so the

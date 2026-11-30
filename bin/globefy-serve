@@ -141,6 +141,111 @@ function startBuild(lat, lon, key) {
   });
 }
 
+
+// ---- fine geography tiles (coast and municipal lines, 2026-11-30) ---------
+// The base map carries 0.088 deg per texel. At the closest zoom one of those
+// texels covers 53 screen pixels, the shoreline becomes a 53-pixel gradient and
+// a town on the beach lands inside it. Below GEO_ABOVE_KM the panel asks for a
+// tile cut from the source vectors for the ground it is showing; the tile holds
+// the land mask (R) and the distance to the nearest municipal boundary (G).
+const GEO_ABOVE_KM = 600;            // above this the base map still answers
+const GEO_SPAN_LOW = 8;              // degrees per tile near the equator
+const GEO_SPAN_HIGH = 16;            // and higher up, where a degree is shorter
+const GEO_SPAN_LAT = 50;
+const GEO_LIMIT = 120;               // tiles kept on disk, evicted by age
+const GEO_BUILD_LIMIT = 20;          // per minute
+const GEO_TIMEOUT_MS = 60000;
+const geoDir = join(process.env.XDG_CACHE_HOME || join(process.env.HOME || ".", ".cache"), "globefy", "geotiles");
+const GEO_CMD = process.env.GLOBEFY_GEOTILE_CMD || join(root, "tools", "build-geo-tile.py");
+const geoState = new Map();
+let geoBuilds = 0, geoMinuteStart = Date.now();
+
+function geoCell(lat, lon) {
+  const span = Math.abs(lat) <= GEO_SPAN_LAT ? GEO_SPAN_LOW : GEO_SPAN_HIGH;
+  let lat0 = Math.floor(lat / span) * span;
+  lat0 = Math.max(-90, Math.min(90 - span, lat0));
+  let lon0 = Math.floor(lon / span) * span;
+  while (lon0 > 180 - span) lon0 -= 360;
+  while (lon0 < -180) lon0 += 360;
+  return { lat0, lon0, span, key: lat0 + "_" + lon0 + "_" + span };
+}
+
+const geoTileFile = (cell) => join(geoDir, `g_${cell.lat0}_${cell.lon0}_s${cell.span}.png`);
+const geoSidecar = (cell) => join(geoDir, `g_${cell.lat0}_${cell.lon0}_s${cell.span}.json`);
+
+function geoTileInfo(cell) {
+  try { return JSON.parse(readFileSync(geoSidecar(cell), "utf8")); } catch { return {}; }
+}
+
+function evictGeoTiles() {
+  try {
+    const files = readdirSync(geoDir).filter((f) => f.startsWith("g_") && f.endsWith(".png"));
+    if (files.length <= GEO_LIMIT) return 0;
+    const aged = files.map((f) => ({ f, t: statSync(join(geoDir, f)).mtimeMs })).sort((a, b) => a.t - b.t);
+    const doomed = aged.slice(0, files.length - GEO_LIMIT);
+    for (const e of doomed) {
+      try { unlinkSync(join(geoDir, e.f)); } catch { /* gone */ }
+      try { unlinkSync(join(geoDir, e.f.replace(/\.png$/, ".json"))); } catch { /* none */ }
+    }
+    return doomed.length;
+  } catch { return 0; }
+}
+
+function startGeoBuild(lat, lon, cell) {
+  const now = Date.now();
+  if (now - geoMinuteStart > 60000) { geoBuilds = 0; geoMinuteStart = now; }
+  if (geoBuilds >= GEO_BUILD_LIMIT) {
+    geoState.set(cell.key, "failed: too many tiles this minute");
+    return { ok: false, error: "too many tiles this minute", lat0: cell.lat0, lon0: cell.lon0, span: cell.span };
+  }
+  geoBuilds++;
+  geoState.set(cell.key, "building");
+  try { mkdirSync(geoDir, { recursive: true, mode: 0o700 }); } catch { /* exists */ }
+
+  const child = spawn(GEO_CMD, [lat.toFixed(4), lon.toFixed(4), "--span", String(cell.span)],
+                      { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "", err = "";
+  child.stdout.on("data", (d) => { out += String(d); });
+  child.stderr.on("data", (d) => { err += String(d); });
+  const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, GEO_TIMEOUT_MS);
+  child.on("error", (e) => {
+    clearTimeout(timer);
+    geoState.set(cell.key, "failed: could not run the builder: " + (e.message || e));
+  });
+  child.on("exit", (code) => {
+    clearTimeout(timer);
+    if (code === 0) {
+      try {
+        const reply = JSON.parse(out.trim().split("\n").pop() || "{}");
+        if (reply.ok) { geoState.delete(cell.key); return; }
+        geoState.set(cell.key, "failed: " + (reply.error || "builder refused"));
+        return;
+      } catch { geoState.set(cell.key, "failed: the builder said nothing readable"); return; }
+    }
+    const why = (err.trim().split("\n").filter(Boolean).pop() || `exit ${code}`).slice(0, 120);
+    geoState.set(cell.key, "failed: " + why);
+  });
+  return { ok: true, building: true, lat0: cell.lat0, lon0: cell.lon0, span: cell.span };
+}
+
+function geoTile(lat, lon) {
+  const cell = geoCell(lat, lon);
+  const file = geoTileFile(cell);
+  const box = { lat0: cell.lat0, lon0: cell.lon0, span: cell.span };
+  if (existsSync(file)) {
+    geoState.delete(cell.key);
+    try { utimesSync(file, new Date(), new Date()); } catch { /* read-only cache */ }
+    const info = geoTileInfo(cell);
+    evictGeoTiles();
+    return { ok: true, path: file, ...box, municipal: info.municipal === true,
+             size: info.size || 2048 };
+  }
+  const state = geoState.get(cell.key);
+  if (state === "building") return { ok: true, building: true, ...box };
+  if (state && state.startsWith("failed")) return { ok: false, error: state, ...box };
+  return startGeoBuild(lat, lon, cell);
+}
+
 // ---- stations (E8 corte 2) ----------------------------------------------
 // radio.ppm packs station k at (x = k & 255, y = 5·(k >> 8) + row): rows 0..3
 // are latitude, longitude, bitrate|flags and rank, each a 24-bit big-endian
@@ -536,6 +641,21 @@ rl.on("line", (line) => {
     catch (e) { process.stdout.write(JSON.stringify({ ok: false, error: String(e.message || e) }) + "\n"); }
     return;
   }
+  if (parts[0] === "geotile") {
+    const gLat = Number(parts[1]), gLon = Number(parts[2]);
+    if (!Number.isFinite(gLat) || !Number.isFinite(gLon) || gLat < -90 || gLat > 90) {
+      process.stdout.write(JSON.stringify({ ok: false, error: "invalid centre" }) + "\n");
+      return;
+    }
+    try {
+      const reply = geoTile(gLat, gLon);
+      reply.request = "geotile";           // so the panel can route the answer
+      process.stdout.write(JSON.stringify(reply) + "\n");
+    }
+    catch (e) { process.stdout.write(JSON.stringify({ ok: false, error: String(e.message || e) }) + "\n"); }
+    return;
+  }
+
   if (parts[0] === "stations") {
     const cLat = Number(parts[1]), cLon = Number(parts[2]), kms = Number(parts[3]), lim = Number(parts[4]);
     if (!Number.isFinite(cLat) || !Number.isFinite(cLon)) {

@@ -15,17 +15,6 @@
    "kind": "sdf",
    "source": "ne_10m_admin_1_states_provinces_lines",
    "license": "Natural Earth, public domain"
-  },
-  "urban": {
-   "file": "divisions-urban.png",
-   "width": 8192,
-   "height": 4096,
-   "maxDistanceDeg": 0.703125,
-   "bytes": 134955,
-   "sha256": "22f5bdd6e619d188238de9c8b0faa533c550f6164511e96143e710820e24bb18",
-   "kind": "mask",
-   "source": "ne_10m_urban_areas",
-   "license": "Natural Earth, public domain"
   }
  }
 }

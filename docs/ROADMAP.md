@@ -61,12 +61,17 @@ not a list — and they are **not** part of the ten steps above.
 Publishing to GitHub and listing on plugins.omarchy.org are decisions, not
 steps: they need a public repository.
 
+The **fine geography tile** (`docs/specs/S7-fine-geography.md`) went in on
+2026-11-30, before any new layer family: it is not a layer but the base map
+telling the truth at close range, and it came from the owner's report that
+coastal towns were being drawn at sea.
+
 ## Standing verifications
 
-`sh scripts/check.sh` before every commit (92 tests: 43 feeder, 10 assets, 39
-node — geodesy, the camera's scale, the pointer ray, the name placement, the
-helper, the city search and the CLI), `omarchy plugin validate .`, and a measured
-entry in `docs/PLACAR.md`
+`sh scripts/check.sh` before every commit (99 tests: 43 feeder, 14 assets and
+tiles, 42 node — geodesy, the camera's scale, the pointer ray, the name
+placement, the fine geography tile, the helper, the city search and the CLI),
+`omarchy plugin validate .`, and a measured entry in `docs/PLACAR.md`
 for anything that claims a budget.
 
 Two operational notes that cost time in corte 3, so they are written down here:

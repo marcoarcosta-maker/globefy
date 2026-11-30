@@ -12,7 +12,11 @@ exactly that wide, at any scale, with a clean edge.
 Sources (Natural Earth, public domain — no attribution required, but named in
 NOTICE.md all the same):
   ne_10m_admin_1_states_provinces_lines   first-level boundaries (states, provinces)
-  ne_10m_urban_areas                      the built-up footprint of cities
+
+The built-up footprint of cities (`ne_10m_urban_areas`) was drawn here until
+2026-11-30: at 4.9 km per texel it was a grey smear at close range, covering the
+sea as readily as the town, and the owner asked for the municipal outline
+instead. That outline comes from the fine geography tiles, not from this file.
 
 For each source, in equirectangular projection at W x H:
   1. rasterise every polyline / polygon ring at one texel wide
@@ -44,7 +48,6 @@ MAXD = 16.0                      # texels of useful distance
 URL = "https://naciscdn.org/naturalearth/10m/cultural/%s.zip"
 SOURCES = {
     "states": "ne_10m_admin_1_states_provinces_lines",
-    "urban": "ne_10m_urban_areas",
 }
 
 
@@ -161,7 +164,8 @@ def build(kind, shp, out_dir):
     pieces = 0
     # A line thinner than one texel cannot exist: at deep zoom the distance field
     # would answer 0 across a whole texel and the "line" would read as a band. So
-    # states keep the field (thin lines, width chosen in the shader) and the urban
+    # The field is what the shader needs: thin lines whose width it chooses. (The
+    # urban layer used a filled mask; it is gone — see the header.)
     # footprint is a filled area instead, which is also what a map does at that
     # scale. Its edge is softened by the texture filter.
     filled = kind == "urban"
